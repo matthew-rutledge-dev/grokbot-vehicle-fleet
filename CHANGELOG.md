@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.4
+
+Home Assistant deprecation follow-ups from the v0.8.3 field install. The MCP server is unchanged apart from the version number (tool counts unchanged: 26 read-only, 67 with commands on, 71 with both opt-ins).
+
+- Command platforms (climate, lock, switch, button) are no longer imported or loaded while commands are off. Previously they were always forwarded and each platform's setup returned immediately, which still imported `climate.py` and logged Home Assistant's climate temperature-property deprecation warnings (removed in 2027.11).
+- The climate entity uses the current native temperature API (`native_temperature_unit`, `native_current_temperature`, `native_target_temperature`), matching Home Assistant core's `tesla_fleet`. The old names are kept as aliases so Home Assistant before 2026.11 still works; 2026.11 and later do not warn when both are present.
+- The location tracker imports `TrackerEntity` from `homeassistant.components.device_tracker` instead of the deprecated `device_tracker.config_entry` alias (removed in 2027.6).
+- Entity unique_ids and name handling are unchanged.
+
 ## 0.8.3
 
 Adds read-only Home Assistant entities that were missing from the v0.8.2 migration, built from the `vehicle_data` payload the coordinator already fetches (no new API calls, no wakes). The MCP server is unchanged apart from the version number (tool counts unchanged: 26 read-only, 67 with commands on, 71 with both opt-ins).
