@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     ClimateEntity,
     ClimateEntityFeature,
     HVACMode,
@@ -36,7 +37,10 @@ class VehicleFleetClimate(VehicleFleetCommandEntity, ClimateEntity):
     """Cabin climate on/off and driver/passenger temperature."""
 
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT_COOL]
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    # Alias for Home Assistant before 2026.11. 2026.11+ prefers the native_
+    # attribute when both are present and does not warn (removed in 2027.11).
+    _attr_temperature_unit = _attr_native_temperature_unit
     _attr_min_temp = 15.0
     _attr_max_temp = 28.0
     _attr_target_temperature_step = 0.5
@@ -59,14 +63,20 @@ class VehicleFleetClimate(VehicleFleetCommandEntity, ClimateEntity):
         return HVACMode.HEAT_COOL if value else HVACMode.OFF
 
     @property
-    def current_temperature(self) -> float | None:
-        """Inside temperature."""
+    def native_current_temperature(self) -> float | None:
+        """Inside temperature, in the device's unit."""
         return self.get("climate_state_inside_temp")
 
     @property
-    def target_temperature(self) -> float | None:
-        """Driver setting."""
+    def native_target_temperature(self) -> float | None:
+        """Driver setting, in the device's unit."""
         return self.get("climate_state_driver_temp_setting")
+
+    # Home Assistant before 2026.11 only reads the names without the native_
+    # prefix. 2026.11+ uses the native_ names when a class provides both and
+    # does not warn.
+    current_temperature = native_current_temperature
+    target_temperature = native_target_temperature
 
     async def async_turn_on(self) -> None:
         """Start climate (user action only)."""
@@ -94,5 +104,5 @@ class VehicleFleetClimate(VehicleFleetCommandEntity, ClimateEntity):
             )
         await self.send("set_temps", {"driver_temp": temp, "passenger_temp": temp})
         self.coordinator.set_value("climate_state_driver_temp_setting", temp)
-        if (mode := kwargs.get("hvac_mode")) is not None:
+        if (mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
             await self.async_set_hvac_mode(mode)

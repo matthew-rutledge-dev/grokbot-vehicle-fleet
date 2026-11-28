@@ -54,6 +54,19 @@ PLATFORMS: list[Platform] = [
     Platform.SWITCH,
     Platform.UPDATE,
 ]
+# climate, lock, switch and button are only imported/loaded when commands are on.
+# Forwarding them while commands are off still imports climate.py and trips
+# Home Assistant's climate deprecation warnings (removed in 2027.11).
+COMMAND_PLATFORMS: frozenset[Platform] = frozenset(
+    {Platform.BUTTON, Platform.CLIMATE, Platform.LOCK, Platform.SWITCH}
+)
+
+
+def platforms_for(commands_enabled: bool) -> list[Platform]:
+    """Platforms to set up or unload. Command platforms stay unloaded while read-only."""
+    if commands_enabled:
+        return list(PLATFORMS)
+    return [platform for platform in PLATFORMS if platform not in COMMAND_PLATFORMS]
 
 
 @dataclass
@@ -182,7 +195,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
         data.vehicles.append(VehicleRuntime(vin=vin, coordinator=coordinator, device=device))
 
     entry.runtime_data = data
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await hass.config_entries.async_forward_entry_setups(
+        entry, platforms_for(commands_enabled)
+    )
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True
 
@@ -196,7 +211,9 @@ async def _async_reload(hass: HomeAssistant, entry: VehicleFleetConfigEntry) -> 
 
 async def async_unload_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry) -> bool:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    return await hass.config_entries.async_unload_platforms(
+        entry, platforms_for(entry.runtime_data.commands_enabled)
+    )
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
