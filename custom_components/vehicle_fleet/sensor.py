@@ -32,6 +32,7 @@ from homeassistant.util.variance import ignore_variance
 from . import VehicleFleetConfigEntry
 from .const import VEHICLE_STATES
 from .entity import VehicleFleetEntity
+from .usage_sensor import USAGE_DESCRIPTIONS, UsageSensor
 
 PARALLEL_UPDATES = 0
 
@@ -193,6 +194,11 @@ async def async_setup_entry(
         entities.extend(VehicleFleetSensor(vehicle, d) for d in DESCRIPTIONS)
         entities.extend(VehicleFleetTimeSensor(vehicle, d) for d in TIME_DESCRIPTIONS)
         entities.append(VehicleFleetDataAgeSensor(vehicle))
+    data = entry.runtime_data
+    entities.extend(
+        UsageSensor(data.usage, data.usage_device, entry.entry_id, description)
+        for description in USAGE_DESCRIPTIONS
+    )
     async_add_entities(entities)
 
 

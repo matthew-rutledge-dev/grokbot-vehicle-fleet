@@ -23,6 +23,16 @@ from .const import (
     LOGGER,
     REGION_BASE_URLS,
 )
+from .usage import (
+    CATEGORY_COMMAND,
+    CATEGORY_DATA,
+    CATEGORY_OTHER,
+    CATEGORY_WAKE,
+)
+
+# Called with (category, HTTP status) for every response, or (category, None)
+# when the request got no response. See usage.py.
+UsageRecorder = Callable[[str, int | None], None]
 
 
 class FleetError(Exception):
@@ -100,6 +110,7 @@ class FleetClient:
         commands_enabled: bool = False,
         proxy_url: str | None = None,
         proxy_ssl: ssl.SSLContext | None = None,
+        usage: UsageRecorder | None = None,
     ) -> None:
         """Initialize the client."""
         self._session = session
@@ -108,11 +119,18 @@ class FleetClient:
         self.commands_enabled = commands_enabled
         self.proxy_url = proxy_url.rstrip("/") if proxy_url else None
         self._proxy_ssl = proxy_ssl
+        self._usage = usage
+
+    def _count(self, category: str, status: int | None) -> None:
+        """Count one response (or one failed request) for the local usage report."""
+        if self._usage is not None:
+            self._usage(category, status)
 
     async def _request(
         self,
         method: str,
         url: str,
+        category: str,
         json: dict[str, Any] | None = None,
         ssl_ctx: ssl.SSLContext | None = None,
     ) -> Any:
@@ -126,8 +144,12 @@ class FleetClient:
             kwargs["json"] = json
         if ssl_ctx is not None:
             kwargs["ssl"] = ssl_ctx
+        counted = False
         try:
             async with self._session.request(method, url, **kwargs) as resp:
+                # Every response with a status counts, whatever happens to its body.
+                self._count(category, resp.status)
+                counted = True
                 try:
                     body = await resp.json(content_type=None)
                 except (ValueError, aiohttp.ContentTypeError):
@@ -135,6 +157,8 @@ class FleetClient:
                 status = resp.status
                 retry_after = resp.headers.get("Retry-After")
         except (aiohttp.ClientError, TimeoutError) as err:
+            if not counted:
+                self._count(category, None)
             raise FleetError("network", f"request failed: {type(err).__name__}") from err
 
         if status == 401:
@@ -157,12 +181,14 @@ class FleetClient:
 
     async def vehicles(self) -> list[dict[str, Any]]:
         """GET /api/1/vehicles. Never wakes the car."""
-        res = await self._request("GET", f"{self.base_url}/api/1/vehicles")
+        res = await self._request("GET", f"{self.base_url}/api/1/vehicles", CATEGORY_OTHER)
         return res if isinstance(res, list) else []
 
     async def vehicle(self, vin: str) -> dict[str, Any]:
         """GET /api/1/vehicles/{vin}: summary incl. state. Never wakes the car."""
-        res = await self._request("GET", f"{self.base_url}/api/1/vehicles/{quote(vin)}")
+        res = await self._request(
+            "GET", f"{self.base_url}/api/1/vehicles/{quote(vin)}", CATEGORY_OTHER
+        )
         return res if isinstance(res, dict) else {}
 
     async def vehicle_data(self, vin: str, endpoints: list[str]) -> dict[str, Any]:
@@ -171,6 +197,7 @@ class FleetClient:
         res = await self._request(
             "GET",
             f"{self.base_url}/api/1/vehicles/{quote(vin)}/vehicle_data?endpoints={q}",
+            CATEGORY_DATA,
         )
         return res if isinstance(res, dict) else {}
 
@@ -184,7 +211,10 @@ class FleetClient:
         """POST wake_up (billed as a wake). Only from the Wake button."""
         self._require_commands()
         res = await self._request(
-            "POST", f"{self.base_url}/api/1/vehicles/{quote(vin)}/wake_up", json={}
+            "POST",
+            f"{self.base_url}/api/1/vehicles/{quote(vin)}/wake_up",
+            CATEGORY_WAKE,
+            json={},
         )
         return res if isinstance(res, dict) else {}
 
@@ -198,6 +228,7 @@ class FleetClient:
         res = await self._request(
             "POST",
             f"{self.proxy_url}/api/1/vehicles/{quote(vin)}/command/{name}",
+            CATEGORY_COMMAND,
             json=body or {},
             ssl_ctx=self._proxy_ssl,
         )
@@ -207,14 +238,18 @@ class FleetClient:
 
 
 async def detect_base_url(
-    session: aiohttp.ClientSession, token_getter: Callable[[], Awaitable[str]]
+    session: aiohttp.ClientSession,
+    token_getter: Callable[[], Awaitable[str]],
+    usage: UsageRecorder | None = None,
 ) -> tuple[str | None, str]:
     """Auto-detect the account region via /api/1/users/region (na, then eu)."""
     last: Exception | None = None
     for region in AUTO_DETECT_REGIONS:
-        client = FleetClient(session, token_getter, REGION_BASE_URLS[region])
+        client = FleetClient(session, token_getter, REGION_BASE_URLS[region], usage=usage)
         try:
-            res = await client._request("GET", f"{client.base_url}/api/1/users/region")
+            res = await client._request(
+                "GET", f"{client.base_url}/api/1/users/region", CATEGORY_OTHER
+            )
         except FleetAuthError:
             raise
         except FleetError as err:

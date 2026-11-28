@@ -4,20 +4,21 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from aiohttp import ClientError, ClientResponseError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.config_entry_oauth2_flow import (
     OAuth2Session,
     async_get_config_entry_implementation,
 )
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.event import async_track_time_change, async_track_utc_time_change
 from homeassistant.helpers.storage import Store
 
 from .api import (
@@ -43,6 +44,7 @@ from .const import (
     STORAGE_VERSION,
 )
 from .coordinator import VehicleFleetCoordinator
+from .usage import CountingOAuth2Implementation, UsageTracker
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -83,6 +85,8 @@ class VehicleFleetData:
     """Runtime data for a config entry."""
 
     client: FleetClient
+    usage: UsageTracker
+    usage_device: DeviceInfo
     commands_enabled: bool
     location: bool
     vehicles: list[VehicleRuntime] = field(default_factory=list)
@@ -116,7 +120,12 @@ def _valid_proxy_url(raw: Any) -> str | None:
 async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry) -> bool:
     """Set up from a config entry."""
     implementation = await async_get_config_entry_implementation(hass, entry)
-    oauth = OAuth2Session(hass, entry, implementation)
+    usage = UsageTracker(hass, entry.entry_id)
+    await usage.async_load()
+    # Counts every real token refresh as "auth" usage (not billed).
+    oauth = OAuth2Session(
+        hass, entry, CountingOAuth2Implementation(implementation, usage.record)
+    )
 
     async def token_getter() -> str:
         try:
@@ -160,17 +169,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
         commands_enabled=commands_enabled,
         proxy_url=proxy_url,
         proxy_ssl=proxy_ssl,
+        usage=usage.record,
     )
 
     try:
         products = await client.vehicles()
     except FleetAuthError as err:
+        await usage.async_flush()
         raise ConfigEntryAuthFailed("token rejected") from err
     except FleetError as err:
+        await usage.async_flush()
         raise ConfigEntryNotReady(str(err)) from err
 
+    # Calls are account-wide (one app, one token), so the usage report lives on
+    # one service device per config entry, not on a vehicle.
+    usage_device = DeviceInfo(
+        identifiers={(DOMAIN, f"{entry.entry_id}-api-usage")},
+        entry_type=DeviceEntryType.SERVICE,
+        name="Fleet API usage",
+        model="Fleet API usage report",
+    )
     data = VehicleFleetData(
-        client=client, commands_enabled=commands_enabled, location=location, options=opts
+        client=client,
+        usage=usage,
+        usage_device=usage_device,
+        commands_enabled=commands_enabled,
+        location=location,
+        options=opts,
     )
     for product in products:
         vin = product.get("vin")
@@ -186,7 +211,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
             location=location,
         )
         await coordinator.async_restore()
-        await coordinator.async_config_entry_first_refresh()
+        try:
+            await coordinator.async_config_entry_first_refresh()
+        except Exception:
+            await usage.async_flush()
+            raise
         device = DeviceInfo(
             identifiers={(DOMAIN, vin)},
             manufacturer="Tesla",
@@ -199,6 +228,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
         entry, platforms_for(commands_enabled)
     )
     entry.async_on_unload(entry.add_update_listener(_async_reload))
+    # Roll the daily counters at local midnight and the monthly ones at the UTC
+    # month change, even when no call happens at that moment.
+    @callback
+    def _tick(_now: datetime) -> None:
+        usage.async_tick()
+
+    entry.async_on_unload(
+        async_track_time_change(hass, _tick, hour=0, minute=0, second=0)
+    )
+    entry.async_on_unload(
+        async_track_utc_time_change(hass, _tick, hour=0, minute=0, second=0)
+    )
     return True
 
 
@@ -211,9 +252,12 @@ async def _async_reload(hass: HomeAssistant, entry: VehicleFleetConfigEntry) -> 
 
 async def async_unload_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry) -> bool:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(
+    unloaded = await hass.config_entries.async_unload_platforms(
         entry, platforms_for(entry.runtime_data.commands_enabled)
     )
+    if unloaded:
+        await entry.runtime_data.usage.async_flush()
+    return unloaded
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
