@@ -155,6 +155,48 @@
       },
       "drive_state_active_route_minutes_to_arrival": {
         "name": "Time to arrival"
+      },
+      "usage_data_today": {
+        "name": "Data calls today"
+      },
+      "usage_command_today": {
+        "name": "Command calls today"
+      },
+      "usage_wake_today": {
+        "name": "Wake calls today"
+      },
+      "usage_other_today": {
+        "name": "Other calls today (unpriced)"
+      },
+      "usage_auth_today": {
+        "name": "Token refreshes today"
+      },
+      "usage_data_month": {
+        "name": "Data calls this month"
+      },
+      "usage_command_month": {
+        "name": "Command calls this month"
+      },
+      "usage_wake_month": {
+        "name": "Wake calls this month"
+      },
+      "usage_other_month": {
+        "name": "Other calls this month (unpriced)"
+      },
+      "usage_auth_month": {
+        "name": "Token refreshes this month"
+      },
+      "usage_cost_today": {
+        "name": "Estimated cost today"
+      },
+      "usage_cost_today_after_discount": {
+        "name": "Estimated cost today after discount"
+      },
+      "usage_cost_month": {
+        "name": "Estimated cost this month"
+      },
+      "usage_cost_month_after_discount": {
+        "name": "Estimated cost this month after discount"
       }
     },
     "binary_sensor": {

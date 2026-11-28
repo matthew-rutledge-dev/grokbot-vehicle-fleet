@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.5
+
+Adds a local API usage report to the Home Assistant integration, so you can chart Tesla Fleet API calls, wakes and estimated cost by day. No new API calls, no wakes. The MCP server is unchanged apart from the version number (tool counts unchanged: 26 read-only, 67 with commands on, 71 with both opt-ins).
+
+- Every HTTP response the integration receives from the Fleet API or the command proxy is counted at the single HTTP layer (`api.py`), by Tesla pricing category, mirroring the plugin's `usage.ts`: `data` (vehicle_data), `command` (proxy commands), `wake` (Wake button), `other` (vehicle list, vehicle-state check and region lookup; counted, not priced) and `auth` (OAuth token refresh; not billed). Status below 500 is billable, 500 and above is not billed, and requests with no reply (network error, timeout) are counted separately.
+- Home Assistant's OAuth token refresh is counted too, by wrapping the OAuth implementation so each real refresh is one `auth` call. Calls made in the setup flow before the config entry exists (region lookup, first vehicle list, sign-in) are not counted.
+- New "Fleet API usage" service device per config entry (calls are account-wide): calls today and this month per category, estimated cost today and this month in USD, each with and without the $10 monthly discount. Counters are `total` sensors with `last_reset` (local midnight for today, UTC month start for this month, as Tesla bills), so long-term statistics and statistics graphs work. Unpriced `other` and `auth` counters are diagnostic.
+- Rates are Tesla's published ones from `usage.ts` (500 data calls, 1,000 commands, 50 wakes per $1). It is a local estimate that covers only Home Assistant's own calls; the Tesla developer portal billing page is the source of truth.
+- Totals only are stored (`homeassistant.helpers.storage.Store`): no VINs, tokens or URLs. They survive restarts; 13 months are kept.
+- Docs: new section in `docs/HOME-ASSISTANT.md` and a usage card in `docs/examples/dashboard.yaml`.
+- Existing entities and unique_ids are unchanged; commands stay off by default and fail closed. The device page now lists two devices (the vehicle and the usage service).
+
 ## 0.8.4
 
 Home Assistant deprecation follow-ups from the v0.8.3 field install. The MCP server is unchanged apart from the version number (tool counts unchanged: 26 read-only, 67 with commands on, 71 with both opt-ins).

@@ -58,12 +58,21 @@ async def test_device_shows_no_vin(
     entry = make_entry()
     await setup_entry(hass, entry)
     devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
-    assert len(devices) == 1
-    device = devices[0]
-    assert (DOMAIN, VIN) in device.identifiers
+    # The vehicle plus the account-level "Fleet API usage" service device (0.8.5).
+    assert len(devices) == 2
+    (device,) = [d for d in devices if (DOMAIN, VIN) in d.identifiers]
     assert device.serial_number is None
-    for value in (device.name, device.name_by_user, device.model, device.hw_version, device.sw_version):
-        assert value is None or VIN not in value
+    for any_device in devices:
+        for value in (
+            any_device.name,
+            any_device.name_by_user,
+            any_device.model,
+            any_device.hw_version,
+            any_device.sw_version,
+            any_device.serial_number,
+        ):
+            assert value is None or VIN not in value
+        assert not any(VIN in part for _, part in any_device.identifiers) or any_device is device
     assert entity_registry.async_get("sensor.example_car_battery_level").unique_id.startswith(VIN)
 
 

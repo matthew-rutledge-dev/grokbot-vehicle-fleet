@@ -68,3 +68,34 @@ sections:
             entity_id: button.example_car_homelink
           confirmation:
             text: Open/close the garage door via the car?
+  # API usage report (local estimate; the Tesla developer portal billing page is
+  # the source of truth). Replace "fleet_api_usage" if you gave the device an
+  # area (HA then prefixes the area) or renamed it.
+  - type: grid
+    cards:
+      - type: heading
+        heading: Fleet API usage (local estimate)
+      - type: statistics-graph
+        title: Calls per day
+        chart_type: bar
+        period: day
+        days_to_show: 14
+        stat_types:
+          - change
+        entities:
+          - sensor.fleet_api_usage_data_calls_today
+          - sensor.fleet_api_usage_command_calls_today
+          - sensor.fleet_api_usage_wake_calls_today
+          - sensor.fleet_api_usage_other_calls_today_unpriced
+      - type: tile
+        entity: sensor.fleet_api_usage_estimated_cost_today
+        name: Estimated cost today
+      - type: tile
+        entity: sensor.fleet_api_usage_estimated_cost_this_month
+        name: Estimated cost this month
+      - type: tile
+        entity: sensor.fleet_api_usage_estimated_cost_this_month_after_discount
+        name: This month after $10 discount
+      - type: tile
+        entity: sensor.fleet_api_usage_wake_calls_today
+        name: Wakes today

@@ -1,4 +1,4 @@
-# Home Assistant integration: `vehicle_fleet` (0.8.4)
+# Home Assistant integration: `vehicle_fleet` (0.8.5)
 
 A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Display name: **Vehicle Fleet**. Works with Tesla vehicles through the official Fleet API, using your own developer application. It is a separate Python package and shares no runtime code with the Node MCP server in `mcp/vehicle-fleet/`; the two share only the version number.
 
@@ -54,6 +54,30 @@ Tesla bills Fleet API usage by category; check developer.tesla.com for current p
 
 Note: some older cars (pre-2021 Model S/X) may not fall asleep while their data is read regularly. If yours stays online, use a longer interval.
 
+## API usage report (local estimate)
+
+A **Fleet API usage** service device (one per account, not per car, because the calls and the Tesla bill are account-wide) counts the calls this integration makes, so you can chart them per day and per month and see an estimated cost.
+
+**This is a local estimate that covers only Home Assistant's own calls.** It cannot see calls from other apps, other machines or the MCP plugin (which keeps its own monthly totals). **The billing and usage page of your app on the Tesla developer portal is the source of truth.** Rates are Tesla's published ones (500 data calls, 1,000 commands or 50 wakes per $1, with a $10 monthly discount), taken from the plugin's `get_api_usage`; if Tesla changes them, the estimate is off until the integration is updated.
+
+What is counted: every HTTP response the integration receives from the Fleet API or your command proxy, by Tesla pricing category.
+
+| Category | What it is | Priced |
+|---|---|---|
+| data | `vehicle_data` reads | yes |
+| command | signed commands sent through your proxy | yes |
+| wake | the Wake button (`wake_up`) | yes |
+| other | the vehicle list and the vehicle-state check made every poll, and the region lookup | no, pricing category not documented (see the "what if billed as data" attribute) |
+| auth | OAuth token refresh by Home Assistant | no, authentication is not billed (info only) |
+
+- Status below 500 is billable, 500 and above is not billed (the same rule as the plugin). The sensor state is the billable count; the `not_billed_5xx` and `no_response` attributes carry the rest. `no_response` is a request that got no reply at all (network error or timeout).
+- Token refresh is counted by wrapping Home Assistant's OAuth implementation, so each real refresh is one `auth` call (a refresh that fails with no usable reply counts as `no_response`). Calls made while you are adding the integration (the region lookup and first vehicle list in the setup flow, and the sign-in itself) happen before the entry exists and are not counted.
+- **Today** counters reset at local midnight (your Home Assistant time zone). **This month** counters follow Tesla's billing month, the UTC calendar month, so they can reset a few hours away from local midnight.
+- Cost: today and this month, before the monthly discount, plus "after discount". The discount is a monthly credit, so "today after discount" is the part of the month's discount-adjusted bill added today (zero until the month's spend passes $10). Costs use data, command and wake calls only.
+- Totals only are stored (`.storage/vehicle_fleet.<entry id>.usage`): no VIN, token or URL. They survive restarts, and the last 13 months are kept. The report makes no API calls and never wakes the car.
+
+Entities (device **Fleet API usage**, entity ids such as `sensor.fleet_api_usage_data_calls_today`; a device area adds the area as a prefix): `Data/Command/Wake calls today` and `this month`, `Other calls ... (unpriced)` and `Token refreshes ...` (diagnostic), `Estimated cost today`, `Estimated cost today after discount`, `Estimated cost this month`, `Estimated cost this month after discount`. All use state class `total` with `last_reset`, so Home Assistant keeps long-term statistics; use a statistics graph with `period: day` and `stat_types: change` for calls per day (see [examples/dashboard.yaml](examples/dashboard.yaml)).
+
 ## Options
 
 | Option | Default | Notes |
@@ -73,6 +97,7 @@ Device name = the car's display name (the full VIN is not shown on the device pa
 - Sensors: battery level, battery range, charging (state), charge limit, charger power, charge energy added, charge rate, time to full charge, speed, distance and time to arrival (unavailable when there is no route), inside and outside temperature, odometer, four tire pressures, vehicle state (online/asleep/offline), data age.
 - Binary sensors: status (connectivity), charge cable, Sentry mode, dashcam, user present, four doors, charge port door, frunk, trunk, four windows.
 - Update: software version (read-only; no install action).
+- API usage report on its own **Fleet API usage** device: calls and estimated cost per day and month (see above).
 - Device tracker: location (unless turned off). Distance and time to arrival still work when location is off; they come from `drive_state`, not coordinates.
 
 **Only with commands enabled** (each checks the car is already online first and refuses otherwise; nothing wakes the car):
