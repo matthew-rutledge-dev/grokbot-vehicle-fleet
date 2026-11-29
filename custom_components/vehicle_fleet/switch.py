@@ -29,6 +29,8 @@ class VehicleFleetSwitchDescription(SwitchEntityDescription):
     is_on: Callable[[Any], bool] = bool
     on_value: Any = True
     off_value: Any = False
+    # Comfort commands the car only applies with climate on (never auto-started).
+    on_requires_climate: bool = False
 
 
 DESCRIPTIONS: tuple[VehicleFleetSwitchDescription, ...] = (
@@ -46,6 +48,26 @@ DESCRIPTIONS: tuple[VehicleFleetSwitchDescription, ...] = (
         is_on=lambda v: v in ("Starting", "Charging"),
         on_value="Starting",
         off_value="Stopped",
+    ),
+    # Max defrost / preconditioning. Same body as the plugin's set_defrost_max.
+    # defrost_mode is 0 off, 1 normal, 2 max.
+    VehicleFleetSwitchDescription(
+        key="climate_state_defrost_mode",
+        device_class=SwitchDeviceClass.SWITCH,
+        on_command=("set_preconditioning_max", {"on": True}),
+        off_command=("set_preconditioning_max", {"on": False}),
+        on_value=2,
+        off_value=0,
+    ),
+    # On/off only (plugin set_steering_wheel_heater). Core tesla_fleet uses a
+    # heat-level select instead, but the stock tesla-http-proxy has no handler
+    # for the heat-level command, so no level entity is offered.
+    VehicleFleetSwitchDescription(
+        key="climate_state_steering_wheel_heater",
+        device_class=SwitchDeviceClass.SWITCH,
+        on_command=("remote_steering_wheel_heater_request", {"on": True}),
+        off_command=("remote_steering_wheel_heater_request", {"on": False}),
+        on_requires_climate=True,
     ),
 )
 
@@ -81,6 +103,8 @@ class VehicleFleetSwitch(VehicleFleetCommandEntity, SwitchEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on (user action only)."""
+        if self.entity_description.on_requires_climate:
+            self._require_climate_on()
         await self.send(*self.entity_description.on_command)
         self.coordinator.set_value(self.key, self.entity_description.on_value)
 

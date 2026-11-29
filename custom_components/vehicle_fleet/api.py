@@ -66,6 +66,26 @@ class CommandsDisabled(FleetError):
     """Read-only mode: commands are off in the options."""
 
 
+# No-op reasons, scoped to the command that can return them (mirrors
+# NOOP_REASONS_BY_COMMAND in mcp/vehicle-fleet/src/errors.ts). A reason not on its
+# own command's list is a rejection (e.g. charge_start + "disconnected" fails).
+NOOP_REASONS_BY_COMMAND: dict[str, frozenset[str]] = {
+    "set_charge_limit": frozenset({"already_set"}),
+    "set_charging_amps": frozenset({"already_set"}),
+    "charge_start": frozenset({"is_charging", "complete", "requested"}),
+    "charge_stop": frozenset({"not_charging"}),
+}
+# tesla-http-proxy wraps the car's reason as "car could not execute command: <reason>".
+_PROXY_REASON_PREFIX = re.compile(r"^\s*car could not execute command:\s*", re.IGNORECASE)
+
+
+def normalize_reason(reason: Any) -> str:
+    """Strip the proxy prefix, trim and lower-case a command reason."""
+    if not isinstance(reason, str):
+        return ""
+    return _PROXY_REASON_PREFIX.sub("", reason).strip().lower()
+
+
 def check_proxy_url(url: str) -> str:
     """Return a normalized proxy URL or raise ValueError.
 
@@ -233,8 +253,38 @@ class FleetClient:
             ssl_ctx=self._proxy_ssl,
         )
         if isinstance(res, dict) and res.get("result") is False:
+            reason = normalize_reason(res.get("reason"))
+            if reason in NOOP_REASONS_BY_COMMAND.get(name, ()):
+                # Already in the requested state: success, nothing changed.
+                return {**res, "no_change": True, "reason": reason}
             raise FleetError("rejected", f"vehicle refused: {res.get('reason') or 'no reason given'}")
         return res if isinstance(res, dict) else {}
+
+    async def fleet_status(self, vin: str) -> dict[str, Any]:
+        """POST fleet_status (unpriced "other"). Never wakes the car.
+
+        Returns ``paired`` and ``command_protocol_required`` (True/False/None).
+        Only used before a command whose body depends on the transport.
+        """
+        res = await self._request(
+            "POST",
+            f"{self.base_url}/api/1/vehicles/fleet_status",
+            CATEGORY_OTHER,
+            json={"vins": [vin]},
+        )
+        res = res if isinstance(res, dict) else {}
+        paired = res.get("key_paired_vins")
+        unpaired = res.get("unpaired_vins")
+        info = (res.get("vehicle_info") or {}).get(vin) or {}
+        required = info.get("vehicle_command_protocol_required")
+        return {
+            "paired": True
+            if isinstance(paired, list) and vin in paired
+            else False
+            if isinstance(unpaired, list) and vin in unpaired
+            else None,
+            "command_protocol_required": required if isinstance(required, bool) else None,
+        }
 
 
 async def detect_base_url(

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.6
+
+Adds the remaining dashboard command entities to the Home Assistant integration, using the plugin's command endpoints and request bodies (`mcp/vehicle-fleet/src/tools/commands.ts`). Keys, platforms, translation keys and units match HA core `tesla_fleet`, so existing cards resolve. All of them exist only with commands enabled and a valid proxy URL. Each one checks the car is already online, never wakes it, and sends one signed POST through the proxy. The MCP server is unchanged apart from the version number (tool counts unchanged: 26 read-only, 67 with commands on, 71 with both opt-ins).
+
+- Number: charge current (`set_charging_amps`, `charging_amps` 1-48, bounded by the car's reported maximum) and charge limit (`set_charge_limit`, `percent` 50-100).
+- Switch: defrost (`set_preconditioning_max` with `on`) and steering wheel heater, on/off only (`remote_steering_wheel_heater_request` with `on`). There is no heat-level entity, because the stock proxy has no handler for it.
+- Climate: cabin overheat protection, off / cool / fan only (`set_cabin_overheat_protection`). Its level is 30/35/40 °C (`set_cop_temp`). The level number follows the plugin's field-tested rule: 1/2/3 for a car that takes signed commands, 0/1/2 otherwise, decided by one `fleet_status` call. If that can't be told, nothing is sent.
+- Select: seven seat heaters, off/low/medium/high (`remote_seat_heater_request`). The body is exactly the plugin's `seatHeaterBody` (both `seat_position`/`seat_heater_level` and `heater`/`level`; seats 0, 1, 2, 4, 5, 7, 8). It is not yet pinned against the current proxy.
+- Seat heat above off and steering wheel heat on are refused while climate is off. Climate is never started automatically.
+- No-op answers count as success, scoped per command as in the plugin's `NOOP_REASONS_BY_COMMAND`: `already_set` for charge limit and current, and the existing `charge_start` / `charge_stop` reasons. The proxy's "car could not execute command:" prefix is stripped first.
+- Not added on purpose: fart / boombox (the stock proxy cannot send it), keyless driving (not a plugin command), covers, Powerwall.
+- Different from core: cabin overheat protection and the rear seat heaters are enabled by default, so dashboard cards resolve. Third-row seats stay disabled by default.
+
 ## 0.8.5
 
 Adds a local API usage report to the Home Assistant integration, so you can chart Tesla Fleet API calls, wakes and estimated cost by day. No new API calls, no wakes. The MCP server is unchanged apart from the version number (tool counts unchanged: 26 read-only, 67 with commands on, 71 with both opt-ins).

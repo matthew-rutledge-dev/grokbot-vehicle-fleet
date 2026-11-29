@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import VehicleRuntime
@@ -39,6 +39,17 @@ class VehicleFleetEntity(CoordinatorEntity[VehicleFleetCoordinator]):
 class VehicleFleetCommandEntity(VehicleFleetEntity):
     """Entity that sends commands. Only created when commands are enabled."""
 
+    def _require_climate_on(self) -> None:
+        """Refuse a comfort command the car ignores while climate is off.
+
+        Climate is never started automatically; the user turns it on first.
+        Unknown (None) is allowed, since the last poll may be missing it.
+        """
+        if self.get("climate_state_is_climate_on") is False:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="climate_off"
+            )
+
     async def _ensure_online(self) -> None:
         """Refuse unless the car is already online. Never wakes it."""
         client = self.coordinator.client
@@ -54,11 +65,17 @@ class VehicleFleetCommandEntity(VehicleFleetEntity):
                 translation_placeholders={"state": str(state)},
             )
 
-    async def send(self, name: str, body: dict[str, Any] | None = None) -> None:
+    async def send(self, name: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Check online, then send one signed command through the proxy."""
         await self._ensure_online()
+        return await self.send_checked(name, body)
+
+    async def send_checked(
+        self, name: str, body: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Send one signed command. Caller has already run ``_ensure_online``."""
         try:
-            await self.coordinator.client.command(self.vehicle.vin, name, body)
+            return await self.coordinator.client.command(self.vehicle.vin, name, body)
         except CommandsDisabled as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="commands_disabled"
