@@ -1,4 +1,4 @@
-# Home Assistant integration: `vehicle_fleet` (0.8.5)
+# Home Assistant integration: `vehicle_fleet` (0.8.6)
 
 A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Display name: **Vehicle Fleet**. Works with Tesla vehicles through the official Fleet API, using your own developer application. It is a separate Python package and shares no runtime code with the Node MCP server in `mcp/vehicle-fleet/`; the two share only the version number.
 
@@ -84,7 +84,7 @@ Entities (device **Fleet API usage**, entity ids such as `sensor.fleet_api_usage
 |---|---|---|
 | Poll interval (minutes) | 15 | Minimum 5. |
 | Read location | on | Adds `device_tracker.<car>_location`. Turn off to drop `location_data` from reads and remove the tracker. The car shows a location-sharing indicator when location is read. |
-| Enable commands | **off** | Read-only until you turn this on. While off, no lock, climate, switch or button entities exist, and the API client refuses commands (fails closed). If the stored proxy URL is missing or no longer valid at startup, the integration stays read-only and logs a warning. |
+| Enable commands | **off** | Read-only until you turn this on. While off, no lock, climate, number, select, switch or button entities exist, and the API client refuses commands (fails closed). If the stored proxy URL is missing or no longer valid at startup, the integration stays read-only and logs a warning. |
 | Command proxy URL | empty | Base URL of your `tesla-http-proxy`, for example `https://proxy.example.com`. https only; plain http only on localhost. Required to enable commands. |
 | Command proxy CA certificate path | empty | Optional CA file for a proxy with a private certificate. |
 
@@ -104,8 +104,13 @@ Device name = the car's display name (the full VIN is not shown on the device pa
 
 - Lock: doors (`door_lock` / `door_unlock`).
 - Climate: on/off (`auto_conditioning_start` / `_stop`) and temperature (`set_temps`, both seats).
-- Switches: Sentry mode (`set_sentry_mode`), charging (`charge_start` / `charge_stop`).
+- Climate: cabin overheat protection (0.8.6). Off / Cool (on with A/C) / Fan only (`set_cabin_overheat_protection` with `on` and `fan_only`). The target temperature is the activation level, 30 / 35 / 40 °C = low / medium / high (`set_cop_temp`), offered only when the car reports `cop_user_set_temp_supported`. The level number depends on the transport, the same rule as the plugin (field-tested on a signed-command car): before sending, one `fleet_status` call (unpriced "other") checks whether the car takes signed commands. If it does, it gets the protocol enum 1 / 2 / 3. If not, it gets the Fleet API docs' 0 / 1 / 2. If that can't be told, nothing is sent.
+- Numbers (0.8.6): charge current in A (`set_charging_amps` with `charging_amps`, 1 to the car's reported maximum, capped at 48) and charge limit in % (`set_charge_limit` with `percent`, 50-100 or the car's reported range). If the car answers `already_set` (bare or wrapped by the proxy), that counts as success, not an error.
+- Selects (0.8.6): seat heaters front left/right, rear left/center/right and third row left/right, each off/low/medium/high (`remote_seat_heater_request`). The body is exactly what the plugin's `set_seat_heater` sends: `seat_position` / `seat_heater_level` and `heater` / `level`, with plugin seat numbers 0, 1, 2, 4, 5, 7, 8. Rear seats are unavailable when the car reports no rear heaters. The two third-row seats are disabled by default, as in core. A level above off is refused while climate is off; climate is never started for you.
+- Switches: Sentry mode (`set_sentry_mode`), charging (`charge_start` / `charge_stop`; "already charging" style answers count as success), defrost (0.8.6, max defrost `set_preconditioning_max` with `on`), steering wheel heater (0.8.6, on/off only, `remote_steering_wheel_heater_request` with `on`; refused while climate is off).
 - Buttons: Wake (`wake_up`, the only wake), Flash lights, Honk horn, Homelink.
+
+**Not entities, on purpose:** Fart / boombox (the stock `tesla-http-proxy` cannot send `remote_boombox`), keyless driving / remote start (not a plugin command, and excluded by the no-autonomous-control rule), and a steering wheel heat *level* (core uses a select; the stock proxy has no handler for the level command, so only on/off is offered). A dashboard should show these as "not supported" rather than expect an entity.
 
 Signed commands go only to your configured proxy, with your access token; Wake goes to the Fleet API. After an accepted command, the entity updates its own state (no extra billed read).
 
@@ -118,6 +123,6 @@ This integration ships **no automations, blueprints or geofence actions**, and n
 ## Not in this version
 
 - Energy sites (Powerwall, solar): planned; see `BACKLOG.md`.
-- Navigation (share a destination), charge limit and charge current setters, seat heaters, windows, trunk/frunk actuation, boombox.
+- Navigation (share a destination), windows, trunk/frunk and charge port actuation (covers), steering wheel heat level, boombox, keyless driving.
 - `vehicle_data_cached` as a data source.
 - Diagnostics download, repair issues, and a release to the HA Marketplace.

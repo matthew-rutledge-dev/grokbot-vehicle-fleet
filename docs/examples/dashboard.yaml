@@ -1,6 +1,7 @@
 # Example dashboard for the vehicle_fleet integration.
 # Placeholder entity ids: replace "example_car" with your car's device name.
-# Command entities (lock, button) exist only when commands are enabled in the
+# Command entities (lock, climate, number, select, switch, button) exist only
+# when commands are enabled in the
 # integration options. Every command tile asks for confirmation; do not move
 # these actions into automations.
 type: sections
@@ -68,6 +69,39 @@ sections:
             entity_id: button.example_car_homelink
           confirmation:
             text: Open/close the garage door via the car?
+  # 0.8.6 command entities (commands enabled). Seat and steering wheel heat only
+  # work with climate on; the integration refuses them while climate is off.
+  # Fart and keyless driving are not entities (not supported).
+  - type: grid
+    cards:
+      - type: tile
+        entity: number.example_car_charge_current
+      - type: tile
+        entity: number.example_car_charge_limit
+      - type: tile
+        entity: switch.example_car_defrost
+        tap_action:
+          action: toggle
+          confirmation:
+            text: Turn max defrost on or off?
+      - type: tile
+        entity: climate.example_car_cabin_overheat_protection
+      - type: tile
+        entity: switch.example_car_steering_wheel_heater
+        tap_action:
+          action: toggle
+          confirmation:
+            text: Turn the steering wheel heater on or off?
+      - type: tile
+        entity: select.example_car_seat_heater_front_left
+      - type: tile
+        entity: select.example_car_seat_heater_front_right
+      - type: tile
+        entity: select.example_car_seat_heater_rear_left
+      - type: tile
+        entity: select.example_car_seat_heater_rear_center
+      - type: tile
+        entity: select.example_car_seat_heater_rear_right
   # API usage report (local estimate; the Tesla developer portal billing page is
   # the source of truth). Replace "fleet_api_usage" if you gave the device an
   # area (HA then prefixes the area) or renamed it.

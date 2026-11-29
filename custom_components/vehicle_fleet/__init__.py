@@ -52,15 +52,25 @@ PLATFORMS: list[Platform] = [
     Platform.CLIMATE,
     Platform.DEVICE_TRACKER,
     Platform.LOCK,
+    Platform.NUMBER,
+    Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
     Platform.UPDATE,
 ]
-# climate, lock, switch and button are only imported/loaded when commands are on.
+# climate, lock, number, select, switch and button are only imported/loaded when
+# commands are on.
 # Forwarding them while commands are off still imports climate.py and trips
 # Home Assistant's climate deprecation warnings (removed in 2027.11).
 COMMAND_PLATFORMS: frozenset[Platform] = frozenset(
-    {Platform.BUTTON, Platform.CLIMATE, Platform.LOCK, Platform.SWITCH}
+    {
+        Platform.BUTTON,
+        Platform.CLIMATE,
+        Platform.LOCK,
+        Platform.NUMBER,
+        Platform.SELECT,
+        Platform.SWITCH,
+    }
 )
 
 
