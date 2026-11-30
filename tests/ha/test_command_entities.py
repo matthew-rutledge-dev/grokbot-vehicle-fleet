@@ -381,6 +381,19 @@ async def test_defrost_on_off(hass: HomeAssistant, aioclient_mock: AiohttpClient
     assert_only_proxy_posts(aioclient_mock)
 
 
+@pytest.mark.parametrize(("mode", "expected"), [(0, "off"), (1, "off"), (2, "on")])
+async def test_defrost_state_from_mode(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mode: int, expected: str
+) -> None:
+    """defrost_mode 0 off, 1 normal (not max, so off), 2 max (on)."""
+    d = data()
+    d["climate_state"]["defrost_mode"] = mode
+    mock_fleet(aioclient_mock, "online", d)
+    await setup_entry(hass, make_entry(CMD_OPTS))
+    assert hass.states.get(DEFROST).state == expected
+    assert_only_proxy_posts(aioclient_mock)
+
+
 async def test_steering_wheel_heater_on_off(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:

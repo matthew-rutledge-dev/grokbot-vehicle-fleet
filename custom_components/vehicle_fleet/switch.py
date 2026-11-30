@@ -56,6 +56,8 @@ DESCRIPTIONS: tuple[VehicleFleetSwitchDescription, ...] = (
         device_class=SwitchDeviceClass.SWITCH,
         on_command=("set_preconditioning_max", {"on": True}),
         off_command=("set_preconditioning_max", {"on": False}),
+        # Only max (2) is this switch's "on"; normal defrost (1) reads as off.
+        is_on=lambda v: v == 2,
         on_value=2,
         off_value=0,
     ),
