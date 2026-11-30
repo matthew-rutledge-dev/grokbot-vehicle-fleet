@@ -1,4 +1,4 @@
-"""0.8.8 Wall Connector live_status entities and session events. Placeholder identifiers only."""
+"""Wall Connector live_status entities, session events and session energy. Placeholder identifiers only."""
 
 from __future__ import annotations
 
@@ -15,11 +15,15 @@ from custom_components.vehicle_fleet.const import (
     WALL_CONNECTOR_STATES,
 )
 from custom_components.vehicle_fleet.energy import (
+    apply_session_energy,
     extra_ids,
     map_state,
+    max_integration_seconds,
     normalize_vin,
     parse_wall_connectors,
+    reported_energy_kwh,
     site_id_from_product,
+    trapezoid_kwh,
     vin_last6,
 )
 
@@ -60,6 +64,7 @@ def live_payload(
     fault: int = 2,
     extra: dict[str, Any] | None = None,
     connectors: list[dict[str, Any]] | None = None,
+    timestamp: str = "2026-11-30T13:47:00-05:00",
 ) -> dict[str, Any]:
     """A live_status response body (the ``response`` object)."""
     if connectors is None:
@@ -77,7 +82,7 @@ def live_payload(
     return {
         "solar_power": 0,
         "load_power": 0,
-        "timestamp": "2026-11-30T13:47:00-05:00",
+        "timestamp": timestamp,
         "wall_connectors": connectors,
     }
 
@@ -147,6 +152,23 @@ def test_site_id_and_vin_helpers() -> None:
     assert map_state(1) == "charging"
     assert map_state(99) is None
     assert extra_ids({"sid": "SID-EXAMPLE-1", "din": DIN}) == {"sid": "SID-EXAMPLE-1"}
+
+
+def test_trapezoid_and_reported_energy_helpers() -> None:
+    """Power in watts, energy in kWh; known field names only."""
+    # Constant 11370 W for 15 minutes = 2.8425 kWh.
+    assert trapezoid_kwh(11370, 11370, 15 * 60) == 2.8425
+    assert trapezoid_kwh(11370, 0, 15 * 60) == 1.42125
+    assert trapezoid_kwh(None, 1000, 0) == 0
+    assert trapezoid_kwh(-100, 100, 3600) == 0.05  # negative sample floored to 0
+    assert reported_energy_kwh({"energy_added_kwh": 4.5}) == 4.5
+    assert reported_energy_kwh({"energy_added_wh": 2500}) == 2.5
+    assert reported_energy_kwh({"energy_kwh": 1.25}) == 1.25
+    assert reported_energy_kwh({"wall_connector_power": 11370}) is None
+    assert reported_energy_kwh({"energy_left": 8000}) is None
+    assert max_integration_seconds(__import__("datetime").timedelta(minutes=15)) == 30 * 60
+    assert max_integration_seconds(__import__("datetime").timedelta(minutes=5)) == 30 * 60
+    assert max_integration_seconds(__import__("datetime").timedelta(minutes=20)) == 40 * 60
 
 
 # ---- setup and entities ------------------------------------------------------
@@ -271,8 +293,12 @@ async def test_session_events_on_plug_unplug_and_vin_change(
     await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
     await hass.async_block_till_done()
     assert events[-1]["event"] == "unplugged"
-    assert events[-1]["vin"] is None
+    assert events[-1]["vin"] == VIN2
+    assert events[-1]["vin_last6"] == "XAMPL2"
     assert events[-1]["previous_vin"] == VIN2
+    assert "energy_kwh" in events[-1]
+    assert "started" in events[-1]
+    assert "ended" in events[-1]
 
 
 async def test_missing_wall_connectors_does_not_crash(
@@ -410,3 +436,233 @@ async def test_mapped_states_cover_captured_codes() -> None:
     assert WALL_CONNECTOR_STATES[1] == "charging"
     assert WALL_CONNECTOR_STATES[2] == "unplugged"
     assert WALL_CONNECTOR_STATES[4] == "plugged_not_charging"
+
+
+# ---- session energy ----------------------------------------------------------
+
+T0 = "2026-11-30T13:47:00-05:00"
+T1 = "2026-11-30T14:02:00-05:00"  # +15 min
+T2 = "2026-11-30T14:17:00-05:00"  # +30 min
+T_LONG = "2026-11-30T16:17:00-05:00"  # +2.5 h from T1, beyond the integration cap
+
+
+async def test_session_energy_integrates_power_and_resets_at_plugin(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Trapezoid of wall_connector_power between polls; session_energy resets at plug-in."""
+    mock_energy(aioclient_mock, live=live_payload(state=1, vin=VIN, power=11370, timestamp=T0))
+    entry = make_entry()
+    await setup_entry(hass, entry)
+
+    energy = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_session_energy"))
+    assert energy is not None
+    assert float(energy.state) == 0.0
+    assert energy.attributes["vin"] == VIN
+    assert energy.attributes["vin_last6"] == "XAMPLE"
+    assert energy.attributes["device_class"] == "energy"
+    assert energy.attributes["state_class"] == "total_increasing"
+    assert energy.attributes["unit_of_measurement"] == "kWh"
+
+    last_e = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_last_session_energy"))
+    assert last_e is not None
+    assert last_e.state in {"unknown", "unavailable"}
+
+    mock_energy(aioclient_mock, live=live_payload(state=1, vin=VIN, power=11370, timestamp=T1))
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    await hass.async_block_till_done()
+    energy = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_session_energy"))
+    assert energy is not None
+    assert float(energy.state) == 2.8425
+
+    mock_energy(aioclient_mock, live=live_payload(state=2, vin=None, power=0, timestamp=T2))
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    await hass.async_block_till_done()
+    # Final interval is a triangle from 11370 W to 0 over 15 minutes = +1.42125.
+    expected = 2.8425 + 1.42125
+    energy = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_session_energy"))
+    assert energy is not None
+    assert float(energy.state) == expected
+    last_e = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_last_session_energy"))
+    assert last_e is not None
+    assert float(last_e.state) == expected
+    assert last_e.attributes["vin"] == VIN
+    assert last_e.attributes["vin_last6"] == "XAMPLE"
+    assert last_e.attributes["started"]
+    assert last_e.attributes["ended"]
+
+    events: list[dict[str, Any]] = []
+
+    @callback
+    def _capture(event) -> None:
+        events.append(dict(event.data))
+
+    hass.bus.async_listen(EVENT_WALL_CONNECTOR_SESSION, _capture)
+
+    # A new plug-in resets session_energy; last_session_energy stays.
+    mock_energy(aioclient_mock, live=live_payload(state=1, vin=VIN2, power=7000, timestamp=T2))
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    await hass.async_block_till_done()
+    energy = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_session_energy"))
+    assert energy is not None
+    assert float(energy.state) == 0.0
+    assert energy.attributes["vin"] == VIN2
+    last_e = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_last_session_energy"))
+    assert last_e is not None
+    assert float(last_e.state) == expected
+    assert last_e.attributes["vin"] == VIN
+    assert events[-1]["event"] == "plugged"
+    assert events[-1]["vin"] == VIN2
+
+
+async def test_reported_energy_field_is_preferred_over_integral(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """If live_status includes a session energy field, use it instead of the trapezoid."""
+    mock_energy(
+        aioclient_mock,
+        live=live_payload(
+            state=1, vin=VIN, power=11370, timestamp=T0, extra={"energy_added_kwh": 1.25}
+        ),
+    )
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    energy = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_session_energy"))
+    assert energy is not None
+    assert float(energy.state) == 1.25
+    assert energy.attributes["energy_source"] == "reported"
+
+    mock_energy(
+        aioclient_mock,
+        live=live_payload(
+            state=1, vin=VIN, power=11370, timestamp=T1, extra={"energy_added_kwh": 4.0}
+        ),
+    )
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    await hass.async_block_till_done()
+    energy = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_session_energy"))
+    assert energy is not None
+    assert float(energy.state) == 4.0
+
+    mock_energy(
+        aioclient_mock,
+        live=live_payload(
+            state=2, vin=None, power=0, timestamp=T2, extra={"energy_added_kwh": 4.5}
+        ),
+    )
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    await hass.async_block_till_done()
+    last_e = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_last_session_energy"))
+    assert last_e is not None
+    assert float(last_e.state) == 4.5
+    assert last_e.attributes["vin"] == VIN
+
+
+async def test_unplug_event_includes_energy_and_session_vin(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The unplug event carries energy_kwh, started, ended and the session VIN."""
+    events: list[dict[str, Any]] = []
+
+    @callback
+    def _capture(event) -> None:
+        events.append(dict(event.data))
+
+    hass.bus.async_listen(EVENT_WALL_CONNECTOR_SESSION, _capture)
+    mock_energy(aioclient_mock, live=live_payload(state=1, vin=VIN, power=11370, timestamp=T0))
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    mock_energy(aioclient_mock, live=live_payload(state=1, vin=VIN, power=11370, timestamp=T1))
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    await hass.async_block_till_done()
+    mock_energy(aioclient_mock, live=live_payload(state=2, timestamp=T2))
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    unplug = [e for e in events if e["event"] == "unplugged"]
+    assert len(unplug) == 1
+    payload = unplug[0]
+    assert payload["vin"] == VIN
+    assert payload["vin_last6"] == "XAMPLE"
+    assert payload["energy_kwh"] == 2.8425 + 1.42125
+    assert payload["started"]
+    assert payload["ended"]
+    assert payload["din"] == DIN
+
+
+async def test_session_energy_survives_reload_and_skips_long_gaps(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+    hass_storage: dict,
+) -> None:
+    """Session energy is persisted in .storage with the full VIN; long gaps are not filled in."""
+    mock_energy(aioclient_mock, live=live_payload(state=1, vin=VIN, power=11370, timestamp=T0))
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    mock_energy(aioclient_mock, live=live_payload(state=1, vin=VIN, power=11370, timestamp=T1))
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    energy = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_session_energy"))
+    assert energy is not None
+    assert float(energy.state) == 2.8425
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    key = f"{DOMAIN}.{entry.entry_id}.energy.{SITE}"
+    assert key in hass_storage
+    stored = hass_storage[key]["data"]["wall_connectors"][DIN]
+    assert stored["vin"] == VIN
+    assert stored["session_energy"] == 2.8425
+    assert stored["session_started"]
+
+    # Still charging after a 15-minute gap: integration continues from storage.
+    mock_energy(aioclient_mock, live=live_payload(state=1, vin=VIN, power=11370, timestamp=T2))
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    energy = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_session_energy"))
+    assert energy is not None
+    assert float(energy.state) == 5.685
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # A multi-hour gap after restart is not filled in at the last power.
+    mock_energy(aioclient_mock, live=live_payload(state=1, vin=VIN, power=11370, timestamp=T_LONG))
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    energy = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_session_energy"))
+    assert energy is not None
+    assert float(energy.state) == 5.685
+
+
+async def test_lifetime_energy_field_is_differenced_from_plugin_reading() -> None:
+    """A lifetime-scale energy reading is a meter: session energy is the delta since plug-in."""
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 11, 30, 18, 47, tzinfo=timezone.utc)
+    prev: dict[str, Any] = {}
+    start = {
+        "vin": VIN,
+        "wall_connector_state": 1,
+        "wall_connector_power": 11370,
+    }
+    ended = apply_session_energy(prev, start, {"energy_kwh": 12500.0}, now, 30 * 60)
+    assert ended is None
+    assert start["session_energy"] == 0.0
+    assert start["energy_baseline"] == 12500.0
+    assert start["energy_source"] == "reported"
+
+    later = {
+        "vin": VIN,
+        "wall_connector_state": 1,
+        "wall_connector_power": 11370,
+    }
+    later_now = datetime(2026, 11, 30, 19, 2, tzinfo=timezone.utc)
+    apply_session_energy(start, later, {"energy_kwh": 12504.5}, later_now, 30 * 60)
+    assert later["session_energy"] == 4.5
+

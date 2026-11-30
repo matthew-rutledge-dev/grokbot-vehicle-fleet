@@ -215,8 +215,14 @@
       "wall_connector_fault_state": {
         "name": "Fault state"
       },
+      "wall_connector_session_energy": {
+        "name": "Session energy"
+      },
       "wall_connector_last_session_vin": {
         "name": "Last session vehicle"
+      },
+      "wall_connector_last_session_energy": {
+        "name": "Last session energy"
       }
     },
     "binary_sensor": {

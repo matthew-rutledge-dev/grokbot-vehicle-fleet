@@ -11,7 +11,7 @@ fail the config entry.
 from __future__ import annotations
 
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -151,6 +151,219 @@ def _float_or_none(value: Any) -> float | None:
     return None
 
 
+
+# Explicit energy fields sometimes present on a wall_connector object or session
+# payload. Site-level live_status fields like energy_left are not used.
+_ENERGY_KWH_KEYS = ("energy_kwh", "session_energy_kwh", "energy_added_kwh")
+_ENERGY_WH_KEYS = (
+    "energy_wh",
+    "session_energy_wh",
+    "energy_added_wh",
+    "wall_connector_energy_wh",
+)
+
+# A single Wall Connector session is well below this; values at or above are
+# treated as a lifetime meter and differenced from the reading at plug-in.
+_LIFETIME_ENERGY_KWH = 1000.0
+_WATTS_PER_KWH_SECOND = 3_600_000.0
+
+
+def max_integration_seconds(interval: timedelta) -> float:
+    """Skip trapezoid steps longer than this after a restart or a missed poll.
+
+    At least 30 minutes, and at least two scan intervals, so a brief HA restart
+    still counts, but hours of downtime are not filled in at the last power.
+    """
+    return max(interval.total_seconds() * 2, 30 * 60)
+
+
+def parse_api_datetime(value: Any, fallback: datetime) -> datetime:
+    """Parse a live_status timestamp, or return fallback."""
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str):
+        parsed = dt_util.parse_datetime(value)
+        if parsed is None:
+            return fallback
+    else:
+        return fallback
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt_util.UTC)
+    return dt_util.as_utc(parsed)
+
+
+def trapezoid_kwh(power_a: float | None, power_b: float | None, dt_seconds: float) -> float:
+    """Energy in kWh under a straight line between two watt samples."""
+    if dt_seconds <= 0:
+        return 0.0
+    pa = 0.0 if power_a is None else max(float(power_a), 0.0)
+    pb = 0.0 if power_b is None else max(float(power_b), 0.0)
+    return (pa + pb) / 2.0 * dt_seconds / _WATTS_PER_KWH_SECOND
+
+
+def reported_energy_kwh(item: dict[str, Any] | None) -> float | None:
+    """Session energy in kWh if live_status or the connector object has a field.
+
+    Keys ending in _kwh are used as-is; keys ending in _wh are divided by 1000.
+    Returns None when no known field is present.
+    """
+    if not isinstance(item, dict):
+        return None
+    for key in _ENERGY_KWH_KEYS:
+        value = _float_or_none(item.get(key))
+        if value is not None and value >= 0:
+            return float(value)
+    for key in _ENERGY_WH_KEYS:
+        value = _float_or_none(item.get(key))
+        if value is not None and value >= 0:
+            return float(value) / 1000.0
+    return None
+
+
+def _round_kwh(value: float) -> float:
+    return round(max(value, 0.0), 6)
+
+
+def _integrate_kwh(prev: dict[str, Any], power: float | None, now: datetime, max_dt: float) -> float:
+    """Add one trapezoid step to the previous session energy, if the gap is short."""
+    energy = _float_or_none(prev.get("session_energy")) or 0.0
+    last_at = prev.get("energy_last_at") or prev.get("updated_at")
+    last_dt = parse_api_datetime(last_at, now)
+    dt = (now - last_dt).total_seconds()
+    if 0 < dt <= max_dt:
+        last_power = _float_or_none(prev.get("energy_last_power"))
+        if last_power is None:
+            last_power = _float_or_none(prev.get("wall_connector_power"))
+        energy += trapezoid_kwh(last_power, power, dt)
+    return _round_kwh(energy)
+
+
+def _start_session_energy(item: dict[str, Any], power: float | None, started: str) -> dict[str, Any]:
+    """Energy fields for a session that just began (or was first seen plugged in)."""
+    reported = reported_energy_kwh(item)
+    baseline = 0.0
+    energy = 0.0
+    source = "integrated"
+    if reported is not None:
+        source = "reported"
+        if reported >= _LIFETIME_ENERGY_KWH:
+            baseline = reported
+            energy = 0.0
+        else:
+            energy = reported
+    return {
+        "session_energy": _round_kwh(energy),
+        "session_started": started,
+        "energy_source": source,
+        "energy_baseline": baseline,
+        "energy_last_power": power,
+        "energy_last_at": started,
+    }
+
+
+def apply_session_energy(
+    prev: dict[str, Any],
+    snapshot: dict[str, Any],
+    item: dict[str, Any],
+    now: datetime,
+    max_dt: float,
+) -> dict[str, Any] | None:
+    """Add session energy fields to snapshot. Prefer a reported energy field.
+
+    Returns ended-session details when a session just finished (unplug or VIN
+    change), otherwise None. last_session_* fields are always carried forward.
+    """
+    now_iso = now.isoformat()
+    vin = snapshot.get("vin")
+    prev_vin = normalize_vin(prev.get("vin")) if prev else None
+    had_previous = bool(prev)
+    prev_plugged = is_plugged(prev.get("wall_connector_state"), prev_vin) if had_previous else False
+    cur_plugged = is_plugged(snapshot.get("wall_connector_state"), vin)
+    vin_changed = bool(had_previous and prev_vin and vin and prev_vin != vin)
+
+    for key in (
+        "last_session_energy",
+        "last_session_started",
+        "last_session_ended",
+        "last_session_energy_source",
+        "last_session_energy_vin",
+        "last_session_energy_vin_last6",
+    ):
+        if key in prev:
+            snapshot[key] = prev[key]
+
+    starting_new = cur_plugged and (
+        not had_previous
+        or not prev_plugged
+        or vin_changed
+        or not prev.get("session_started")
+    )
+    ending = had_previous and prev_plugged and (not cur_plugged or vin_changed)
+    ended: dict[str, Any] | None = None
+
+    if ending:
+        # On a VIN change the current sample belongs to the new car; do not use
+        # its reported energy or power for the session that just ended.
+        if vin_changed:
+            ended_energy = _integrate_kwh(prev, 0.0, now, max_dt)
+            source = prev.get("energy_source") or "integrated"
+        else:
+            reported = reported_energy_kwh(item)
+            if reported is not None:
+                baseline = _float_or_none(prev.get("energy_baseline")) or 0.0
+                ended_energy = _round_kwh(reported - baseline)
+                source = "reported"
+            else:
+                ended_energy = _integrate_kwh(prev, snapshot.get("wall_connector_power"), now, max_dt)
+                source = prev.get("energy_source") or "integrated"
+        started = prev.get("session_started")
+        snapshot["last_session_energy"] = ended_energy
+        snapshot["last_session_started"] = started
+        snapshot["last_session_ended"] = now_iso
+        snapshot["last_session_energy_source"] = source
+        snapshot["last_session_energy_vin"] = prev_vin
+        snapshot["last_session_energy_vin_last6"] = vin_last6(prev_vin)
+        ended = {
+            "energy_kwh": ended_energy,
+            "started": started,
+            "ended": now_iso,
+            "vin": prev_vin,
+        }
+
+    if starting_new:
+        snapshot.update(_start_session_energy(item, snapshot.get("wall_connector_power"), now_iso))
+    elif cur_plugged:
+        reported = reported_energy_kwh(item)
+        if reported is not None:
+            baseline = _float_or_none(prev.get("energy_baseline")) or 0.0
+            energy = _round_kwh(reported - baseline)
+            source = "reported"
+            snapshot["energy_baseline"] = baseline
+        else:
+            energy = _integrate_kwh(prev, snapshot.get("wall_connector_power"), now, max_dt)
+            source = prev.get("energy_source") or "integrated"
+            if "energy_baseline" in prev:
+                snapshot["energy_baseline"] = prev["energy_baseline"]
+        snapshot["session_energy"] = energy
+        snapshot["session_started"] = prev.get("session_started") or now_iso
+        snapshot["energy_source"] = source
+        snapshot["energy_last_power"] = snapshot.get("wall_connector_power")
+        snapshot["energy_last_at"] = now_iso
+    else:
+        if ending:
+            snapshot["session_energy"] = snapshot.get("last_session_energy")
+            snapshot["session_started"] = snapshot.get("last_session_started")
+            snapshot["energy_source"] = snapshot.get("last_session_energy_source")
+        else:
+            for key in ("session_energy", "session_started", "energy_source", "energy_baseline"):
+                if key in prev:
+                    snapshot[key] = prev[key]
+        snapshot["energy_last_power"] = None
+        snapshot["energy_last_at"] = now_iso
+
+    return ended
+
+
 class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Polls live_status for one energy site and fires session events."""
 
@@ -190,7 +403,7 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
     async def async_restore(self) -> None:
-        """Load last connector snapshots (last session VIN) with no API call."""
+        """Load last connector snapshots (last session VIN and energy) with no API call."""
         stored = await self._store.async_load()
         if not isinstance(stored, dict):
             return
@@ -255,8 +468,11 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 }
             raise UpdateFailed(str(err)) from err
 
-        now = dt_util.utcnow().isoformat()
-        timestamp = fresh.get("timestamp") if isinstance(fresh.get("timestamp"), str) else now
+        wall_now = dt_util.utcnow()
+        timestamp = fresh.get("timestamp") if isinstance(fresh.get("timestamp"), str) else wall_now.isoformat()
+        now_dt = parse_api_datetime(timestamp, wall_now)
+        now = now_dt.isoformat()
+        max_dt = max_integration_seconds(self.base_interval)
         current: dict[str, dict[str, Any]] = {}
         for item in parse_wall_connectors(fresh):
             din = item["din"]
@@ -281,8 +497,15 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "updated_at": now,
                 **extra_ids(item),
             }
+            ended = apply_session_energy(prev, snapshot, item, now_dt, max_dt)
             current[din] = snapshot
-            self._fire_transition(din, prev, snapshot, timestamp if isinstance(timestamp, str) else now)
+            self._fire_transition(
+                din,
+                prev,
+                snapshot,
+                timestamp if isinstance(timestamp, str) else now,
+                ended,
+            )
 
         data = {
             "energy_site_id": self.site_id,
@@ -300,6 +523,7 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         previous: dict[str, Any],
         current: dict[str, Any],
         timestamp: str,
+        ended: dict[str, Any] | None = None,
     ) -> None:
         """Fire a session event on plug-in, unplug, or VIN change."""
         prev_vin = normalize_vin(previous.get("vin"))
@@ -328,6 +552,21 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "wall_connector_state": current.get("wall_connector_state"),
             "timestamp": timestamp,
         }
+        if kind == "unplugged":
+            # The current sample has no VIN; automations need the car that left
+            # so they can build per-VIN totals.
+            event["vin"] = prev_vin
+            event["vin_last6"] = vin_last6(prev_vin)
+        if kind == "plugged":
+            event["started"] = current.get("session_started")
+            event["energy_kwh"] = current.get("session_energy") or 0.0
+        elif ended:
+            event["energy_kwh"] = ended.get("energy_kwh")
+            event["started"] = ended.get("started")
+            event["ended"] = ended.get("ended")
+            if kind == "unplugged" and ended.get("vin"):
+                event["vin"] = ended["vin"]
+                event["vin_last6"] = vin_last6(ended["vin"] if isinstance(ended["vin"], str) else None)
         # Include a SID-like field only when Tesla sent one (none is documented).
         for key in _ID_KEYS:
             if key in current:

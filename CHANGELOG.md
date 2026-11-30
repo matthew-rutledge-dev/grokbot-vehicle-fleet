@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.9
+
+Adds per-session energy on the Home Assistant Wall Connector entities, so you can chart how much each car used. The MCP server is unchanged apart from the version number (tool counts unchanged: 26 read-only, 67 with commands on, 71 with both opt-ins).
+
+- A `session_energy` sensor (kWh, `energy` device class, `total_increasing`) tracks energy delivered while a VIN is connected and resets at the next plug-in. A `last_session_energy` sensor keeps the completed session total, with the full VIN in a `vin` attribute (states are energy, not the VIN).
+- Energy is the trapezoid of `wall_connector_power` between `live_status` polls. If the wall-connector object includes a session energy field (`energy_kwh`, `energy_added_kwh`, `energy_added_wh`, and the same names with `session_` / `wall_connector_` prefixes), that value is used instead. A lifetime-scale reading (1000 kWh or more at plug-in) is treated as a meter and differenced from the plug-in reading.
+- Gaps longer than 30 minutes or two scan intervals (for example after Home Assistant was down) are not filled in at the last power, so a long outage is not counted as a continuous charge.
+- The `vehicle_fleet_wall_connector_session` unplug event includes `energy_kwh`, `started`, `ended` and `vin` (the car that just left), so Home Assistant can build per-VIN totals and a per-car charging chart. A VIN change also includes the ended session's energy. Session state is persisted in `.storage` (full VIN included). Entity states still show `vin_last6` for vehicle sensors; the full VIN stays in attributes, events and storage.
+
 ## 0.8.8
 
 Adds read-only Wall Connector entities to the Home Assistant integration, so you can see which vehicle is on the charger (including a car that is not on the Tesla account). They come from `GET /api/1/energy_sites/{id}/live_status` only: no vehicle endpoints, no wakes, no commands. The MCP server is unchanged apart from the version number (tool counts unchanged: 26 read-only, 67 with commands on, 71 with both opt-ins).

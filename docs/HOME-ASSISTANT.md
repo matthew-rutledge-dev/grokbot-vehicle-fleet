@@ -1,4 +1,4 @@
-# Home Assistant integration: `vehicle_fleet` (0.8.8)
+# Home Assistant integration: `vehicle_fleet` (0.8.9)
 
 A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Display name: **Vehicle Fleet**. Works with Tesla vehicles through the official Fleet API, using your own developer application. It is a separate Python package and shares no runtime code with the Node MCP server in `mcp/vehicle-fleet/`; the two share only the version number.
 
@@ -106,7 +106,7 @@ Device name = the car's display name (the full VIN is not shown on the device pa
 - Update: software version (read-only; no install action).
 - API usage report on its own **Fleet API usage** device: calls and estimated cost per day and month (see above).
 - Device tracker: location (unless turned off). Distance and time to arrival still work when location is off; they come from `drive_state`, not coordinates.
-- Wall Connector (one device per charger, from energy-site `live_status`, when the account has an energy site and the token has `energy_device_data`): connected vehicle last 6 of the VIN (unknown when unplugged; full VIN in a `vin` attribute), status (`unplugged`, `plugged_not_charging`, `charging`; raw code in an attribute), power and fault state, plus last session vehicle (last 6 as the state, kept after unplug; full VIN in a `vin` attribute). A `vehicle_fleet_wall_connector_session` event is fired on plug-in, unplug or VIN change (`din`, `vin`, `vin_last6`, `previous_vin`, timestamps). There is no documented separate car SID; the VIN is the unique car identifier when Tesla reports it. If a `sid` / `vehicle_id` / `session_id` field is present, it is passed through as an attribute. A local Wall Connector integration, where you have one, is still the cheaper source for current, voltage and session energy; this path is for identifying which car charged.
+- Wall Connector (one device per charger, from energy-site `live_status`, when the account has an energy site and the token has `energy_device_data`): connected vehicle last 6 of the VIN (unknown when unplugged; full VIN in a `vin` attribute), status (`unplugged`, `plugged_not_charging`, `charging`; raw code in an attribute), power and fault state, plus last session vehicle (last 6 as the state, kept after unplug; full VIN in a `vin` attribute), session energy (kWh, `total_increasing`, resets at plug-in) and last session energy (full VIN in a `vin` attribute). Session energy is the trapezoid of `wall_connector_power` between polls, or a session energy field from `live_status` when one is present. A `vehicle_fleet_wall_connector_session` event is fired on plug-in, unplug or VIN change (`din`, `vin`, `vin_last6`, `previous_vin`, timestamps). The unplug event also includes `energy_kwh`, `started`, `ended` and `vin` (the car that left), so you can build per-VIN totals and a per-car charging chart in Home Assistant. There is no documented separate car SID; the VIN is the unique car identifier when Tesla reports it. If a `sid` / `vehicle_id` / `session_id` field is present, it is passed through as an attribute. A local Wall Connector integration, where you have one, is still the cheaper source for current and voltage, and for a lifetime energy meter; this path identifies which car charged and estimates session energy from Fleet `live_status`.
 
 **Only with commands enabled** (each checks the car is already online first and refuses otherwise; nothing wakes the car):
 
@@ -130,7 +130,7 @@ This integration ships **no automations, blueprints or geofence actions**, and n
 
 ## Not in this version
 
-- Energy sites (Powerwall, solar power and settings): planned; see `BACKLOG.md`. Wall Connector live_status entities (VIN, state, power, fault, session event) shipped in 0.8.8.
+- Energy sites (Powerwall, solar power and settings): planned; see `BACKLOG.md`. Wall Connector live_status entities (VIN, state, power, fault, session event) shipped in 0.8.8; session energy and last-session energy shipped in 0.8.9.
 - Navigation (share a destination), windows, trunk/frunk and charge port actuation (covers), steering wheel heat level, boombox, keyless driving.
 - `vehicle_data_cached` as a data source.
 - Diagnostics download, repair issues, and a release to the HA Marketplace.
