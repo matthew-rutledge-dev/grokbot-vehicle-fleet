@@ -203,7 +203,9 @@ def _wall_connector_entities(coordinator: EnergySiteCoordinator, din: str) -> li
         WallConnectorStateSensor(coordinator, din, device),
         WallConnectorPowerSensor(coordinator, din, device),
         WallConnectorFaultSensor(coordinator, din, device),
+        WallConnectorSessionEnergySensor(coordinator, din, device),
         WallConnectorLastSessionSensor(coordinator, din, device),
+        WallConnectorLastSessionEnergySensor(coordinator, din, device),
     ]
 
 
@@ -433,3 +435,66 @@ class WallConnectorLastSessionSensor(WallConnectorEntity, SensorEntity):
             "last_session_at": data.get("last_session_at"),
             "din": self.din,
         }
+
+
+class WallConnectorSessionEnergySensor(WallConnectorEntity, SensorEntity):
+    """Energy delivered in the current session (kWh). Resets at plug-in."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 3
+
+    def __init__(self, coordinator: EnergySiteCoordinator, din: str, device: DeviceInfo) -> None:
+        """Initialize."""
+        super().__init__(coordinator, din, "wall_connector_session_energy", device)
+
+    @property
+    def native_value(self) -> float | None:
+        """Session energy in kWh, or None before the first session."""
+        value = self.connector().get("session_energy")
+        return value if isinstance(value, int | float) else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Full VIN, when this session started, and how energy was measured."""
+        data = self.connector()
+        return {
+            "vin": data.get("vin") or data.get("last_session_vin"),
+            "vin_last6": data.get("vin_last6") or data.get("last_session_vin_last6"),
+            "din": self.din,
+            "started": data.get("session_started"),
+            "energy_source": data.get("energy_source"),
+        }
+
+
+class WallConnectorLastSessionEnergySensor(WallConnectorEntity, SensorEntity):
+    """Energy delivered in the last completed session (kWh)."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 3
+
+    def __init__(self, coordinator: EnergySiteCoordinator, din: str, device: DeviceInfo) -> None:
+        """Initialize."""
+        super().__init__(coordinator, din, "wall_connector_last_session_energy", device)
+
+    @property
+    def native_value(self) -> float | None:
+        """Last session energy in kWh, or None before a session has ended."""
+        value = self.connector().get("last_session_energy")
+        return value if isinstance(value, int | float) else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Full VIN of the car that charged, plus session start and end."""
+        data = self.connector()
+        return {
+            "vin": data.get("last_session_energy_vin") or data.get("last_session_vin"),
+            "vin_last6": data.get("last_session_energy_vin_last6") or data.get("last_session_vin_last6"),
+            "din": self.din,
+            "started": data.get("last_session_started"),
+            "ended": data.get("last_session_ended"),
+            "energy_source": data.get("last_session_energy_source"),
+        }
+
