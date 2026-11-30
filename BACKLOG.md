@@ -23,7 +23,7 @@ First version shipped in 0.8.0 (`custom_components/vehicle_fleet/`, see `docs/HO
 
 Still to do for the integration:
 
-- Energy-site entities (battery %, solar, load, grid power, grid status): still out of scope; Wall Connector live_status entities (VIN, state, power, fault, session event) shipped in 0.8.7. Prefer a local gateway integration where available for current, voltage and session energy.
+- Energy-site entities (battery %, solar, load, grid power, grid status): still out of scope; Wall Connector live_status entities (VIN, state, power, fault, session event) shipped in 0.8.8. Prefer a local gateway integration where available for current, voltage and session energy.
 - Navigation (share a destination via the Fleet REST endpoint), windows, trunk/frunk and charge port covers. (Charge limit / charge current numbers, seat heaters, defrost, cabin overheat protection and steering wheel heater on/off shipped in 0.8.6.)
 - Field-test the 0.8.6 command entities through the proxy, each with read-back and restore. Seat heaters first: the body is the plugin's (both `seat_position`/`seat_heater_level` and `heater`/`level`, seats 0, 1, 2, 4, 5, 7, 8), still not pinned against the current proxy (same open item as the plugin above). Also confirm that `charge_current_request_max` and `charge_limit_soc_min`/`_max` bound the numbers correctly on a real car.
 - Not planned as entities: fart / boombox (stock proxy cannot send it), keyless driving (not a plugin command; no-autonomous-control rule), steering wheel heat level (no stock proxy handler).

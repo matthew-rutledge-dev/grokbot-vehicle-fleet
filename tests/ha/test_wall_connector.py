@@ -1,4 +1,4 @@
-"""0.8.7 Wall Connector live_status entities and session events. Placeholder identifiers only."""
+"""0.8.8 Wall Connector live_status entities and session events. Placeholder identifiers only."""
 
 from __future__ import annotations
 

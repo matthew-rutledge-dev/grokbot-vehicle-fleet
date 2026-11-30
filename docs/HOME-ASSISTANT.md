@@ -1,4 +1,4 @@
-# Home Assistant integration: `vehicle_fleet` (0.8.7)
+# Home Assistant integration: `vehicle_fleet` (0.8.8)
 
 A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Display name: **Vehicle Fleet**. Works with Tesla vehicles through the official Fleet API, using your own developer application. It is a separate Python package and shares no runtime code with the Node MCP server in `mcp/vehicle-fleet/`; the two share only the version number.
 
@@ -25,7 +25,7 @@ You need the same things as the MCP plugin (see the main README, "Before you sta
 
 1. Settings → Devices & services → Add integration → **Vehicle Fleet**.
 2. Enter your application's client ID and client secret (stored by Home Assistant's *Application credentials*).
-3. Sign in and approve the scopes (including `energy_device_data`, for Wall Connector live status). Home Assistant stores the refresh token and refreshes the access token itself. If you installed this integration before 0.8.7, sign in again once so the new scope is granted; the Fleet API application at developer.tesla.com must also have the Energy Product Information scope enabled.
+3. Sign in and approve the scopes (including `energy_device_data`, for Wall Connector live status). Home Assistant stores the refresh token and refreshes the access token itself. If you installed this integration before 0.8.8, sign in again once so the new scope is granted; the Fleet API application at developer.tesla.com must also have the Energy Product Information scope enabled.
 4. Pick the region, or **Auto-detect** (asks `/api/1/users/region` on the North America then Europe endpoint, the same as the MCP server; a reply is used only if it is a Fleet API host).
 
 ## How polling works (no wake, no billed reads while asleep)
@@ -130,7 +130,7 @@ This integration ships **no automations, blueprints or geofence actions**, and n
 
 ## Not in this version
 
-- Energy sites (Powerwall, solar power and settings): planned; see `BACKLOG.md`. Wall Connector live_status entities (VIN, state, power, fault, session event) shipped in 0.8.7.
+- Energy sites (Powerwall, solar power and settings): planned; see `BACKLOG.md`. Wall Connector live_status entities (VIN, state, power, fault, session event) shipped in 0.8.8.
 - Navigation (share a destination), windows, trunk/frunk and charge port actuation (covers), steering wheel heat level, boombox, keyless driving.
 - `vehicle_data_cached` as a data source.
 - Diagnostics download, repair issues, and a release to the HA Marketplace.
