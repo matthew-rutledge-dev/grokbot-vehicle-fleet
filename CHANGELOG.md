@@ -2,10 +2,11 @@
 
 ## 0.8.7
 
-Fix for the Home Assistant defrost switch. The MCP server is unchanged apart from the version number (tool counts unchanged: 26 read-only, 67 with commands on, 71 with both opt-ins).
+Fixes for the Home Assistant command entities. The MCP server is unchanged apart from the version number (tool counts unchanged: 26 read-only, 67 with commands on, 71 with both opt-ins).
 
 - Defrost switch state: the car reports `defrost_mode` 0 (off), 1 (normal) or 2 (max). The switch sends max defrost (`set_preconditioning_max`), so it now shows on only for 2. Before, any non-zero value (including normal defrost, 1) showed as on. Commands are unchanged.
-- Tests cover `defrost_mode` 0, 1 and 2.
+- Rear center seat heater: unavailable when vehicle data has no `seat_heater_rear_center` key, even if `rear_seat_heaters` is set. Before, the entity stayed available and showed unknown. Rear left and right are unchanged.
+- Tests cover `defrost_mode` 0, 1 and 2, and a payload with the rear-center key missing.
 
 ## 0.8.6
 

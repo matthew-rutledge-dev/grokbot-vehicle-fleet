@@ -221,6 +221,19 @@ async def test_rear_seats_unavailable_without_rear_heaters(
     assert hass.states.get(SEAT_FL).state == "off"
 
 
+async def test_rear_center_unavailable_when_key_missing(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Rear heaters present, but no seat_heater_rear_center key: that seat is unavailable."""
+    d = data()
+    del d["climate_state"]["seat_heater_rear_center"]
+    mock_fleet(aioclient_mock, "online", d)
+    await setup_entry(hass, make_entry(CMD_OPTS))
+    assert hass.states.get(SEAT_RC).state == STATE_UNAVAILABLE
+    assert hass.states.get(SEAT_RL).state == "off"
+    assert hass.states.get(SEAT_RR).state == "off"
+
+
 async def test_cop_level_not_settable_when_unsupported(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
