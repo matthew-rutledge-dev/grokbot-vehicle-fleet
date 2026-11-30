@@ -220,6 +220,8 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return list(items) if isinstance(items, dict) else []
 
     async def _async_update_data(self) -> dict[str, Any]:
+        # missing_scope stays latched until the config entry reloads (reauth
+        # reloads it), so a 403 is not retried on every poll.
         if self.missing_scope:
             return self.data or {}
         self.update_interval = self.base_interval

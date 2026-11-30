@@ -168,8 +168,8 @@ async def test_charging_session_exposes_vin_state_power_and_fault(
     vin_eid = entity_id(entity_registry, f"{DIN}-wall_connector_vin")
     state = hass.states.get(vin_eid)
     assert state is not None
-    assert state.state == VIN
-    assert state.attributes["vin_last6"] == "XAMPLE"
+    assert state.state == "XAMPLE"
+    assert state.attributes["vin"] == VIN
     assert state.attributes["din"] == DIN
     assert state.attributes["sid"] == "SID-EXAMPLE-1"
 
@@ -189,8 +189,8 @@ async def test_charging_session_exposes_vin_state_power_and_fault(
 
     last = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_last_session_vin"))
     assert last is not None
-    assert last.state == VIN
-    assert last.attributes["vin_last6"] == "XAMPLE"
+    assert last.state == "XAMPLE"
+    assert last.attributes["vin"] == VIN
 
     # Same scan interval as the vehicle coordinators; no vehicle wake.
     site = entry.runtime_data.energy_sites[0]
@@ -218,11 +218,12 @@ async def test_unplugged_clears_vin_and_keeps_last_session(
     vin_state = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_vin"))
     assert vin_state is not None
     assert vin_state.state in {"unknown", "unavailable"}
-    assert vin_state.attributes.get("vin_last6") is None
+    assert vin_state.attributes.get("vin") is None
 
     last = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_last_session_vin"))
     assert last is not None
-    assert last.state == VIN
+    assert last.state == "XAMPLE"
+    assert last.attributes["vin"] == VIN
 
     status = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_state"))
     assert status is not None
@@ -384,7 +385,8 @@ async def test_new_connector_din_adds_entities(
     assert entity_registry.async_get_entity_id("sensor", DOMAIN, f"{DIN2}-wall_connector_vin")
     state = hass.states.get(entity_id(entity_registry, f"{DIN2}-wall_connector_vin"))
     assert state is not None
-    assert state.state == VIN
+    assert state.state == "XAMPLE"
+    assert state.attributes["vin"] == VIN
 
 
 async def test_dict_shaped_wall_connectors(
@@ -399,7 +401,8 @@ async def test_dict_shaped_wall_connectors(
     await setup_entry(hass, make_entry())
     state = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_vin"))
     assert state is not None
-    assert state.state == VIN
+    assert state.state == "XAMPLE"
+    assert state.attributes["vin"] == VIN
 
 
 async def test_mapped_states_cover_captured_codes() -> None:

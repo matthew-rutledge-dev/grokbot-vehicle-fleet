@@ -339,15 +339,15 @@ class WallConnectorVinSensor(WallConnectorEntity, SensorEntity):
 
     @property
     def native_value(self) -> str | None:
-        """Full VIN, or None when nothing is plugged in."""
-        return self.connector().get("vin")
+        """Last six of the VIN, or None when nothing is plugged in."""
+        return self.connector().get("vin_last6")
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Short VIN and any SID-like field Tesla included."""
+        """Full VIN and any SID-like field Tesla included."""
         data = self.connector()
         attrs: dict[str, Any] = {
-            "vin_last6": data.get("vin_last6"),
+            "vin": data.get("vin"),
             "din": self.din,
         }
         for key in ("sid", "vehicle_id", "vehicle_sid", "session_id", "charge_session_id"):
@@ -420,15 +420,16 @@ class WallConnectorLastSessionSensor(WallConnectorEntity, SensorEntity):
 
     @property
     def native_value(self) -> str | None:
-        """Last session VIN."""
-        return self.connector().get("last_session_vin")
+        """Last six of the last session VIN."""
+        data = self.connector()
+        return data.get("last_session_vin_last6") or vin_last6(data.get("last_session_vin"))
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Short VIN and when that session was last seen."""
+        """Full last-session VIN and when that session was last seen."""
         data = self.connector()
         return {
-            "vin_last6": data.get("last_session_vin_last6") or vin_last6(data.get("last_session_vin")),
+            "vin": data.get("last_session_vin"),
             "last_session_at": data.get("last_session_at"),
             "din": self.din,
         }
