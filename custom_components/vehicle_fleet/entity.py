@@ -11,6 +11,7 @@ from . import VehicleRuntime
 from .api import CommandsDisabled, FleetError, FleetVehicleOffline
 from .const import DOMAIN, STATE_ONLINE
 from .coordinator import VehicleFleetCoordinator
+from .energy import EnergySiteCoordinator
 
 
 class VehicleFleetEntity(CoordinatorEntity[VehicleFleetCoordinator]):
@@ -92,3 +93,23 @@ class VehicleFleetCommandEntity(VehicleFleetEntity):
                 translation_key="command_failed",
                 translation_placeholders={"command": name, "error": str(err)},
             ) from err
+
+
+
+class WallConnectorEntity(CoordinatorEntity[EnergySiteCoordinator]):
+    """A Wall Connector entity. unique_id is ``{din}-{key}``; translation key = key."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator: EnergySiteCoordinator, din: str, key: str, device) -> None:
+        """Initialize."""
+        super().__init__(coordinator)
+        self.din = din
+        self.key = key
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{din}-{key}"
+        self._attr_device_info = device
+
+    def connector(self) -> dict[str, Any]:
+        """Current snapshot for this DIN."""
+        return self.coordinator.connector(self.din)

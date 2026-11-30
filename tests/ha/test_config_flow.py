@@ -36,6 +36,7 @@ async def _oauth(hass, hass_client_no_auth, aioclient_mock, sub="example-user"):
     assert f"{url.scheme}://{url.netloc}{url.path}" == AUTHORIZE_URL
     query = parse_qs(url.query)
     assert "vehicle_device_data" in query["scope"][0]
+    assert "energy_device_data" in query["scope"][0]
     assert "offline_access" in query["scope"][0]
     state = config_entry_oauth2_flow._encode_jwt(
         hass, {"flow_id": result["flow_id"], "redirect_uri": REDIRECT}

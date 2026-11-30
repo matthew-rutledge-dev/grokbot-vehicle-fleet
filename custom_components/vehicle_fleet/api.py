@@ -211,6 +211,23 @@ class FleetClient:
         )
         return res if isinstance(res, dict) else {}
 
+    async def products(self) -> list[dict[str, Any]]:
+        """GET /api/1/products (vehicles and energy sites). Never wakes a car."""
+        res = await self._request("GET", f"{self.base_url}/api/1/products", CATEGORY_OTHER)
+        return res if isinstance(res, list) else []
+
+    async def energy_live_status(self, site_id: str) -> dict[str, Any]:
+        """GET /api/1/energy_sites/{id}/live_status (billed data). Never wakes a car.
+
+        ``site_id`` must already be a string of digits (validated by the caller).
+        """
+        res = await self._request(
+            "GET",
+            f"{self.base_url}/api/1/energy_sites/{quote(site_id)}/live_status",
+            CATEGORY_DATA,
+        )
+        return res if isinstance(res, dict) else {}
+
     async def vehicle_data(self, vin: str, endpoints: list[str]) -> dict[str, Any]:
         """GET vehicle_data (billed). Callers only use it while the car is online."""
         q = quote(";".join(endpoints), safe="")

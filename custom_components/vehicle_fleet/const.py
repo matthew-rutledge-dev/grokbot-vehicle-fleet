@@ -17,6 +17,8 @@ TOKEN_URL: Final = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"
 # Read scopes plus command scopes. Commands still stay off until the user turns
 # them on in the options flow; the scopes only make that possible without a new
 # sign-in.
+# energy_device_data is needed for energy-site live_status (Wall Connector VIN,
+# state and power). Existing installs may need to sign in again once.
 SCOPES: Final = [
     "openid",
     "offline_access",
@@ -24,6 +26,7 @@ SCOPES: Final = [
     "vehicle_location",
     "vehicle_cmds",
     "vehicle_charging_cmds",
+    "energy_device_data",
 ]
 
 # Documented regional Fleet API base URLs (mirrors mcp/vehicle-fleet/src/config.ts).
@@ -70,3 +73,15 @@ ENDPOINTS: Final = [
 LOCATION_ENDPOINT: Final = "location_data"
 
 STORAGE_VERSION: Final = 1
+
+# Wall Connector live_status (energy sites). Event and state names are stable.
+EVENT_WALL_CONNECTOR_SESSION: Final = "vehicle_fleet_wall_connector_session"
+
+# Enum values observed in public live_status captures (raw code kept as an attribute):
+# 2 = unplugged (no vin); 4 = plugged in, not charging (vin present, power 0);
+# 1 = charging (vin present, power > 0). Other codes stay unknown.
+WALL_CONNECTOR_STATES: Final[dict[int, str]] = {
+    1: "charging",
+    2: "unplugged",
+    4: "plugged_not_charging",
+}

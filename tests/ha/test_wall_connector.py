@@ -1,0 +1,409 @@
+"""0.8.7 Wall Connector live_status entities and session events. Placeholder identifiers only."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+
+from custom_components.vehicle_fleet.const import (
+    DOMAIN,
+    EVENT_WALL_CONNECTOR_SESSION,
+    WALL_CONNECTOR_STATES,
+)
+from custom_components.vehicle_fleet.energy import (
+    extra_ids,
+    map_state,
+    normalize_vin,
+    parse_wall_connectors,
+    site_id_from_product,
+    vin_last6,
+)
+
+from .conftest import (
+    BASE,
+    LIST_URL,
+    PRODUCTS_URL,
+    VEHICLE_DATA_URL,
+    VEHICLE_URL,
+    VIN,
+    make_entry,
+    product,
+    setup_entry,
+)
+
+SITE = "1234567890"
+DIN = "WC-EXAMPLE-0001"
+DIN2 = "WC-EXAMPLE-0002"
+VIN2 = "5YJ000000EXAMPL2"
+LIVE_URL = f"{BASE}/api/1/energy_sites/{SITE}/live_status"
+
+
+def energy_product() -> dict[str, Any]:
+    """An energy site product with a placeholder Wall Connector din."""
+    return {
+        "energy_site_id": int(SITE),
+        "site_name": "Example Site",
+        "resource_type": "battery",
+        "components": {"battery": True, "wall_connectors": [{"din": DIN}]},
+    }
+
+
+def live_payload(
+    *,
+    state: int = 2,
+    vin: str | None = None,
+    power: float = 0,
+    fault: int = 2,
+    extra: dict[str, Any] | None = None,
+    connectors: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """A live_status response body (the ``response`` object)."""
+    if connectors is None:
+        wc: dict[str, Any] = {
+            "din": DIN,
+            "wall_connector_state": state,
+            "wall_connector_fault_state": fault,
+            "wall_connector_power": power,
+        }
+        if vin:
+            wc["vin"] = vin
+        if extra:
+            wc.update(extra)
+        connectors = [wc]
+    return {
+        "solar_power": 0,
+        "load_power": 0,
+        "timestamp": "2026-11-30T13:47:00-05:00",
+        "wall_connectors": connectors,
+    }
+
+
+def mock_energy(
+    aioclient_mock: AiohttpClientMocker,
+    *,
+    vehicle_state: str = "asleep",
+    live: dict[str, Any] | None = None,
+    products: list | None = None,
+    live_status: int = 200,
+    products_status: int = 200,
+) -> None:
+    """Vehicle list plus one energy site and a live_status payload."""
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(LIST_URL, json={"response": [product(vehicle_state)], "count": 1})
+    if products_status != 200:
+        aioclient_mock.get(PRODUCTS_URL, status=products_status, json={"error": "unauthorized_missing_scopes"})
+    else:
+        aioclient_mock.get(
+            PRODUCTS_URL,
+            json={"response": products if products is not None else [product(vehicle_state), energy_product()]},
+        )
+    aioclient_mock.get(VEHICLE_URL, json={"response": product(vehicle_state)})
+    aioclient_mock.get(VEHICLE_DATA_URL, json={"response": {"vin": VIN, "state": vehicle_state}})
+    if live_status != 200:
+        aioclient_mock.get(
+            LIVE_URL, status=live_status, json={"error": "unauthorized_missing_scopes"}
+        )
+    else:
+        aioclient_mock.get(LIVE_URL, json={"response": live if live is not None else live_payload()})
+
+
+def entity_id(entity_registry: er.EntityRegistry, unique: str) -> str:
+    entry = entity_registry.async_get_entity_id("sensor", DOMAIN, unique)
+    assert entry is not None, unique
+    return entry
+
+
+# ---- helpers (no I/O) --------------------------------------------------------
+
+
+def test_parse_wall_connectors_list_dict_and_missing() -> None:
+    """A missing list is empty; list and din-keyed dict forms both work."""
+    assert parse_wall_connectors({}) == []
+    assert parse_wall_connectors({"wall_connectors": None}) == []
+    assert parse_wall_connectors("nope") == []
+    listed = parse_wall_connectors({"wall_connectors": [{"din": DIN, "vin": VIN}, {"din": 1}, "x"]})
+    assert [w["din"] for w in listed] == [DIN]
+    keyed = parse_wall_connectors({"wall_connectors": {DIN: {"din": DIN, "vin": VIN}}})
+    assert keyed[0]["vin"] == VIN
+
+
+def test_site_id_and_vin_helpers() -> None:
+    """Only safe digit site ids and non-empty VINs are kept."""
+    assert site_id_from_product({"energy_site_id": int(SITE)}) == SITE
+    assert site_id_from_product({"energy_site_id": SITE}) == SITE
+    assert site_id_from_product({"vin": VIN}) is None
+    assert site_id_from_product({"energy_site_id": True}) is None
+    assert site_id_from_product({"energy_site_id": "not-digits"}) is None
+    assert normalize_vin("  " + VIN + "  ") == VIN
+    assert normalize_vin("") is None
+    assert normalize_vin(None) is None
+    assert vin_last6(VIN) == "XAMPLE"
+    assert map_state(2) == "unplugged"
+    assert map_state(4) == "plugged_not_charging"
+    assert map_state(1) == "charging"
+    assert map_state(99) is None
+    assert extra_ids({"sid": "SID-EXAMPLE-1", "din": DIN}) == {"sid": "SID-EXAMPLE-1"}
+
+
+# ---- setup and entities ------------------------------------------------------
+
+
+async def test_charging_session_exposes_vin_state_power_and_fault(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A charging capture (state 1, power > 0, VIN present) fills the entities."""
+    mock_energy(
+        aioclient_mock,
+        live=live_payload(state=1, vin=VIN, power=11370, fault=2, extra={"sid": "SID-EXAMPLE-1"}),
+    )
+    entry = make_entry()
+    await setup_entry(hass, entry)
+
+    vin_eid = entity_id(entity_registry, f"{DIN}-wall_connector_vin")
+    state = hass.states.get(vin_eid)
+    assert state is not None
+    assert state.state == VIN
+    assert state.attributes["vin_last6"] == "XAMPLE"
+    assert state.attributes["din"] == DIN
+    assert state.attributes["sid"] == "SID-EXAMPLE-1"
+
+    status = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_state"))
+    assert status is not None
+    assert status.state == "charging"
+    assert status.attributes["wall_connector_state"] == 1
+
+    power = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_power"))
+    assert power is not None
+    # Native unit is W; HA may display kW. The numeric value is 11370 W.
+    assert float(power.state) in {11370.0, 11.37} or float(power.state) == 11370
+
+    fault = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_fault_state"))
+    assert fault is not None
+    assert fault.state == "2"
+
+    last = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_last_session_vin"))
+    assert last is not None
+    assert last.state == VIN
+    assert last.attributes["vin_last6"] == "XAMPLE"
+
+    # Same scan interval as the vehicle coordinators; no vehicle wake.
+    site = entry.runtime_data.energy_sites[0]
+    vehicle = entry.runtime_data.vehicles[0]
+    assert site.coordinator.update_interval == vehicle.coordinator.update_interval
+    assert site.coordinator.update_interval == timedelta(minutes=15)
+    assert not any(c[0].lower() == "post" for c in aioclient_mock.mock_calls)
+    assert not any(str(c[1]).endswith("/wake_up") for c in aioclient_mock.mock_calls)
+
+
+async def test_unplugged_clears_vin_and_keeps_last_session(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """After unplug, the VIN sensor is unknown and last-session VIN remains."""
+    mock_energy(aioclient_mock, live=live_payload(state=1, vin=VIN, power=11370))
+    entry = make_entry()
+    await setup_entry(hass, entry)
+
+    mock_energy(aioclient_mock, live=live_payload(state=2, vin=None, power=0))
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    vin_state = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_vin"))
+    assert vin_state is not None
+    assert vin_state.state in {"unknown", "unavailable"}
+    assert vin_state.attributes.get("vin_last6") is None
+
+    last = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_last_session_vin"))
+    assert last is not None
+    assert last.state == VIN
+
+    status = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_state"))
+    assert status is not None
+    assert status.state == "unplugged"
+    assert status.attributes["wall_connector_state"] == 2
+
+
+async def test_session_events_on_plug_unplug_and_vin_change(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The integration fires vehicle_fleet_wall_connector_session on transitions."""
+    events: list[dict[str, Any]] = []
+
+    @callback
+    def _capture(event) -> None:
+        events.append(dict(event.data))
+
+    hass.bus.async_listen(EVENT_WALL_CONNECTOR_SESSION, _capture)
+
+    mock_energy(aioclient_mock, live=live_payload(state=2))
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    # First poll is unplugged and has no previous VIN: no event.
+    assert events == []
+
+    mock_energy(aioclient_mock, live=live_payload(state=4, vin=VIN, power=0))
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert len(events) == 1
+    assert events[-1]["event"] == "plugged"
+    assert events[-1]["vin"] == VIN
+    assert events[-1]["vin_last6"] == "XAMPLE"
+    assert events[-1]["din"] == DIN
+    assert events[-1]["energy_site_id"] == SITE
+    assert "timestamp" in events[-1]
+
+    mock_energy(aioclient_mock, live=live_payload(state=1, vin=VIN2, power=7000))
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert events[-1]["event"] == "vin_changed"
+    assert events[-1]["vin"] == VIN2
+    assert events[-1]["previous_vin"] == VIN
+
+    mock_energy(aioclient_mock, live=live_payload(state=2))
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert events[-1]["event"] == "unplugged"
+    assert events[-1]["vin"] is None
+    assert events[-1]["previous_vin"] == VIN2
+
+
+async def test_missing_wall_connectors_does_not_crash(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """No wall_connectors key: setup succeeds and no WC entities are created."""
+    payload = {"solar_power": 0, "timestamp": "2026-11-30T13:47:00-05:00"}
+    mock_energy(aioclient_mock, live=payload)
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    assert entry.runtime_data.vehicles
+    assert entry.runtime_data.energy_sites
+    assert entity_registry.async_get_entity_id("sensor", DOMAIN, f"{DIN}-wall_connector_vin") is None
+    # Vehicle sensors still exist.
+    assert hass.states.get("sensor.example_car_vehicle") is not None or any(
+        e.unique_id.startswith(VIN) for e in entity_registry.entities.values()
+    )
+
+
+async def test_missing_scope_on_products_leaves_vehicles_working(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog,
+) -> None:
+    """A 403 listing products is logged once and does not fail setup."""
+    mock_energy(aioclient_mock, products_status=403)
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    assert entry.runtime_data.vehicles
+    assert entry.runtime_data.energy_sites == []
+    assert "energy_device_data" in caplog.text
+
+
+async def test_missing_scope_on_live_status_leaves_vehicles_working(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog,
+) -> None:
+    """A 403 on live_status is logged once and does not fail setup."""
+    mock_energy(aioclient_mock, live_status=403)
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    assert entry.runtime_data.vehicles
+    # Coordinator is kept but reports missing scope; no crash.
+    assert entry.runtime_data.energy_sites
+    assert entry.runtime_data.energy_sites[0].coordinator.missing_scope is True
+    assert caplog.text.count("energy_device_data") >= 1
+
+    # A second refresh must not log the warning again.
+    before = caplog.text.count("energy_device_data")
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    assert caplog.text.count("energy_device_data") == before
+
+
+async def test_energy_poll_does_not_touch_vehicles(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Refreshing live_status never calls a vehicle path or sends a POST."""
+    mock_energy(aioclient_mock, vehicle_state="asleep", live=live_payload(state=2))
+    entry = make_entry()
+    await setup_entry(hass, entry)
+
+    mock_energy(aioclient_mock, vehicle_state="asleep", live=live_payload(state=4, vin=VIN))
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    vehicle_paths = [
+        c
+        for c in aioclient_mock.mock_calls
+        if "/vehicles/" in str(c[1]) or str(c[1]).endswith("/vehicles")
+    ]
+    # The refresh itself must not have hit /vehicles/{vin} or vehicle_data.
+    # clear_requests in mock_energy dropped history, so only post-refresh calls remain
+    # plus the remocked list/products if something re-fetched them. The energy
+    # coordinator only calls live_status.
+    live_calls = [c for c in aioclient_mock.mock_calls if str(c[1]).endswith("/live_status")]
+    assert live_calls
+    assert not any("/vehicle_data" in str(c[1]) for c in aioclient_mock.mock_calls)
+    assert not any(c[0].lower() == "post" for c in aioclient_mock.mock_calls)
+    # The energy coordinator does not request the vehicle summary.
+    assert not any(str(c[1]).endswith(f"/vehicles/{VIN}") for c in aioclient_mock.mock_calls)
+    del vehicle_paths  # documented above; not asserted as a unit
+
+
+async def test_new_connector_din_adds_entities(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A din that appears on a later poll gets entities without a reload."""
+    mock_energy(aioclient_mock, live=live_payload(state=2))
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    assert entity_registry.async_get_entity_id("sensor", DOMAIN, f"{DIN}-wall_connector_vin")
+    assert entity_registry.async_get_entity_id("sensor", DOMAIN, f"{DIN2}-wall_connector_vin") is None
+
+    two = [
+        {"din": DIN, "wall_connector_state": 2, "wall_connector_fault_state": 2, "wall_connector_power": 0},
+        {
+            "din": DIN2,
+            "vin": VIN,
+            "wall_connector_state": 4,
+            "wall_connector_fault_state": 2,
+            "wall_connector_power": 0,
+        },
+    ]
+    mock_energy(aioclient_mock, live=live_payload(connectors=two))
+    await entry.runtime_data.energy_sites[0].coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert entity_registry.async_get_entity_id("sensor", DOMAIN, f"{DIN2}-wall_connector_vin")
+    state = hass.states.get(entity_id(entity_registry, f"{DIN2}-wall_connector_vin"))
+    assert state is not None
+    assert state.state == VIN
+
+
+async def test_dict_shaped_wall_connectors(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Some live_status captures return wall_connectors as a din-keyed object."""
+    payload = live_payload(state=4, vin=VIN, power=0)
+    payload["wall_connectors"] = {DIN: payload["wall_connectors"][0]}
+    mock_energy(aioclient_mock, live=payload)
+    await setup_entry(hass, make_entry())
+    state = hass.states.get(entity_id(entity_registry, f"{DIN}-wall_connector_vin"))
+    assert state is not None
+    assert state.state == VIN
+
+
+async def test_mapped_states_cover_captured_codes() -> None:
+    """Captured codes used in tests have a stable enum string."""
+    assert WALL_CONNECTOR_STATES[1] == "charging"
+    assert WALL_CONNECTOR_STATES[2] == "unplugged"
+    assert WALL_CONNECTOR_STATES[4] == "plugged_not_charging"

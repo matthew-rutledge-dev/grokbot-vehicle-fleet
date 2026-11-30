@@ -44,6 +44,7 @@ from .const import (
     STORAGE_VERSION,
 )
 from .coordinator import VehicleFleetCoordinator
+from .energy import EnergySiteCoordinator, is_missing_energy_access, site_id_from_product
 from .usage import CountingOAuth2Implementation, UsageTracker
 
 PLATFORMS: list[Platform] = [
@@ -91,6 +92,14 @@ class VehicleRuntime:
 
 
 @dataclass
+class EnergySiteRuntime:
+    """One energy site (Wall Connector live_status)."""
+
+    site_id: str
+    coordinator: EnergySiteCoordinator
+
+
+@dataclass
 class VehicleFleetData:
     """Runtime data for a config entry."""
 
@@ -100,6 +109,7 @@ class VehicleFleetData:
     commands_enabled: bool
     location: bool
     vehicles: list[VehicleRuntime] = field(default_factory=list)
+    energy_sites: list[EnergySiteRuntime] = field(default_factory=list)
     options: dict[str, Any] = field(default_factory=dict)
 
 
@@ -233,6 +243,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
         )
         data.vehicles.append(VehicleRuntime(vin=vin, coordinator=coordinator, device=device))
 
+    await _async_setup_energy_sites(hass, entry, client, data, minutes)
+
     entry.runtime_data = data
     await hass.config_entries.async_forward_entry_setups(
         entry, platforms_for(commands_enabled)
@@ -251,6 +263,59 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
         async_track_utc_time_change(hass, _tick, hour=0, minute=0, second=0)
     )
     return True
+
+
+async def _async_setup_energy_sites(
+    hass: HomeAssistant,
+    entry: VehicleFleetConfigEntry,
+    client,
+    data: VehicleFleetData,
+    minutes: int,
+) -> None:
+    """Discover energy sites from /products and start live_status coordinators.
+
+    Failures here never prevent the vehicle entities from loading, except a
+    rejected token (401), which is already an auth failure for the entry.
+    """
+    try:
+        products = await client.products()
+    except FleetAuthError:
+        raise
+    except FleetError as err:
+        if is_missing_energy_access(err):
+            LOGGER.warning(
+                "Listing energy sites was refused (HTTP 403). "
+                "The token may lack the energy_device_data scope; "
+                "sign in again in the integration to add it."
+            )
+        else:
+            LOGGER.warning("Could not list energy sites; Wall Connector entities skipped: %s", err)
+        return
+
+    seen: set[str] = set()
+    interval = timedelta(minutes=minutes)
+    for product in products:
+        site_id = site_id_from_product(product)
+        if site_id is None or site_id in seen:
+            continue
+        seen.add(site_id)
+        name = product.get("site_name") if isinstance(product.get("site_name"), str) else None
+        coordinator = EnergySiteCoordinator(
+            hass, entry, client, site_id, interval=interval, site_name=name
+        )
+        await coordinator.async_restore()
+        try:
+            await coordinator.async_config_entry_first_refresh()
+        except ConfigEntryAuthFailed:
+            raise
+        except Exception as err:  # noqa: BLE001 — energy must not fail vehicle setup
+            LOGGER.warning(
+                "Energy site %s live_status could not be read; Wall Connector entities skipped for it: %s",
+                site_id,
+                err,
+            )
+            continue
+        data.energy_sites.append(EnergySiteRuntime(site_id=site_id, coordinator=coordinator))
 
 
 async def _async_reload(hass: HomeAssistant, entry: VehicleFleetConfigEntry) -> None:

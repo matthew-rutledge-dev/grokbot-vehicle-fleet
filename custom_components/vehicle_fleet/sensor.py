@@ -23,15 +23,17 @@ from homeassistant.const import (
     UnitOfSpeed,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.variance import ignore_variance
 
 from . import VehicleFleetConfigEntry
-from .const import VEHICLE_STATES
-from .entity import VehicleFleetEntity
+from .const import DOMAIN, VEHICLE_STATES, WALL_CONNECTOR_STATES
+from .energy import EnergySiteCoordinator, vin_last6
+from .entity import VehicleFleetEntity, WallConnectorEntity
 from .usage_sensor import USAGE_DESCRIPTIONS, UsageSensor
 
 PARALLEL_UPDATES = 0
@@ -183,6 +185,28 @@ TIME_DESCRIPTIONS: tuple[VehicleFleetTimeDescription, ...] = (
 )
 
 
+def wall_connector_device(coordinator: EnergySiteCoordinator, din: str) -> DeviceInfo:
+    """A device per Wall Connector, keyed by din."""
+    suffix = din[-4:] if len(din) >= 4 else din
+    return DeviceInfo(
+        identifiers={(DOMAIN, f"wall-connector:{din}")},
+        manufacturer="Tesla",
+        name=f"Wall Connector {suffix}",
+        model="Wall Connector",
+    )
+
+
+def _wall_connector_entities(coordinator: EnergySiteCoordinator, din: str) -> list[SensorEntity]:
+    device = wall_connector_device(coordinator, din)
+    return [
+        WallConnectorVinSensor(coordinator, din, device),
+        WallConnectorStateSensor(coordinator, din, device),
+        WallConnectorPowerSensor(coordinator, din, device),
+        WallConnectorFaultSensor(coordinator, din, device),
+        WallConnectorLastSessionSensor(coordinator, din, device),
+    ]
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: VehicleFleetConfigEntry,
@@ -199,7 +223,27 @@ async def async_setup_entry(
         UsageSensor(data.usage, data.usage_device, entry.entry_id, description)
         for description in USAGE_DESCRIPTIONS
     )
+    known_dins: set[str] = set()
+    for site in data.energy_sites:
+        for din in site.coordinator.dins():
+            known_dins.add(din)
+            entities.extend(_wall_connector_entities(site.coordinator, din))
+
+    @callback
+    def _add_new_connectors() -> None:
+        new: list[SensorEntity] = []
+        for site in entry.runtime_data.energy_sites:
+            for din in site.coordinator.dins():
+                if din in known_dins:
+                    continue
+                known_dins.add(din)
+                new.extend(_wall_connector_entities(site.coordinator, din))
+        if new:
+            async_add_entities(new)
+
     async_add_entities(entities)
+    for site in data.energy_sites:
+        entry.async_on_unload(site.coordinator.async_add_listener(_add_new_connectors))
 
 
 class VehicleFleetSensor(VehicleFleetEntity, SensorEntity):
@@ -283,3 +327,108 @@ class VehicleFleetDataAgeSensor(VehicleFleetEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         """Billed vehicle_data reads made since HA started (this entry)."""
         return {"vehicle_data_reads_since_start": self.coordinator.vehicle_data_calls}
+
+
+
+class WallConnectorVinSensor(WallConnectorEntity, SensorEntity):
+    """VIN of the vehicle on the cable; unknown when unplugged."""
+
+    def __init__(self, coordinator: EnergySiteCoordinator, din: str, device: DeviceInfo) -> None:
+        """Initialize."""
+        super().__init__(coordinator, din, "wall_connector_vin", device)
+
+    @property
+    def native_value(self) -> str | None:
+        """Full VIN, or None when nothing is plugged in."""
+        return self.connector().get("vin")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Short VIN and any SID-like field Tesla included."""
+        data = self.connector()
+        attrs: dict[str, Any] = {
+            "vin_last6": data.get("vin_last6"),
+            "din": self.din,
+        }
+        for key in ("sid", "vehicle_id", "vehicle_sid", "session_id", "charge_session_id"):
+            if key in data:
+                attrs[key] = data[key]
+        return attrs
+
+
+class WallConnectorStateSensor(WallConnectorEntity, SensorEntity):
+    """Mapped wall_connector_state; raw code kept as an attribute."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = list(WALL_CONNECTOR_STATES.values())
+
+    def __init__(self, coordinator: EnergySiteCoordinator, din: str, device: DeviceInfo) -> None:
+        """Initialize."""
+        super().__init__(coordinator, din, "wall_connector_state", device)
+
+    @property
+    def native_value(self) -> str | None:
+        """Enum string for captured codes; unknown for any other value."""
+        return self.connector().get("state")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The raw wall_connector_state integer."""
+        return {"wall_connector_state": self.connector().get("wall_connector_state")}
+
+
+class WallConnectorPowerSensor(WallConnectorEntity, SensorEntity):
+    """Live power reported by live_status (watts, shown in kW)."""
+
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_suggested_unit_of_measurement = UnitOfPower.KILO_WATT
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coordinator: EnergySiteCoordinator, din: str, device: DeviceInfo) -> None:
+        """Initialize."""
+        super().__init__(coordinator, din, "wall_connector_power", device)
+
+    @property
+    def native_value(self) -> float | None:
+        """Power in watts."""
+        return self.connector().get("wall_connector_power")
+
+
+class WallConnectorFaultSensor(WallConnectorEntity, SensorEntity):
+    """Raw wall_connector_fault_state (no stable public enum)."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: EnergySiteCoordinator, din: str, device: DeviceInfo) -> None:
+        """Initialize."""
+        super().__init__(coordinator, din, "wall_connector_fault_state", device)
+
+    @property
+    def native_value(self) -> int | None:
+        """The raw fault code."""
+        return self.connector().get("wall_connector_fault_state")
+
+
+class WallConnectorLastSessionSensor(WallConnectorEntity, SensorEntity):
+    """Last VIN seen on this connector, kept after unplug."""
+
+    def __init__(self, coordinator: EnergySiteCoordinator, din: str, device: DeviceInfo) -> None:
+        """Initialize."""
+        super().__init__(coordinator, din, "wall_connector_last_session_vin", device)
+
+    @property
+    def native_value(self) -> str | None:
+        """Last session VIN."""
+        return self.connector().get("last_session_vin")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Short VIN and when that session was last seen."""
+        data = self.connector()
+        return {
+            "vin_last6": data.get("last_session_vin_last6") or vin_last6(data.get("last_session_vin")),
+            "last_session_at": data.get("last_session_at"),
+            "din": self.din,
+        }

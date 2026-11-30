@@ -12,7 +12,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClien
 
 from custom_components.vehicle_fleet.const import DOMAIN
 
-from .conftest import VIN, calls_to, make_entry, mock_fleet, setup_entry
+from .conftest import PRODUCTS_URL, VIN, calls_to, make_entry, mock_fleet, setup_entry
 
 BATTERY = "sensor.example_car_battery_level"
 
@@ -91,6 +91,10 @@ async def test_408_counts_as_asleep(
     """A 408 from the summary is treated as asleep (no data read, not an error)."""
     aioclient_mock.get(
         "https://fleet-api.prd.na.vn.cloud.tesla.com/api/1/vehicles",
+        json={"response": [{"vin": VIN, "display_name": "Example Car", "state": "online"}]},
+    )
+    aioclient_mock.get(
+        PRODUCTS_URL,
         json={"response": [{"vin": VIN, "display_name": "Example Car", "state": "online"}]},
     )
     aioclient_mock.get(
