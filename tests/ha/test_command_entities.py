@@ -221,6 +221,19 @@ async def test_rear_seats_unavailable_without_rear_heaters(
     assert hass.states.get(SEAT_FL).state == "off"
 
 
+async def test_rear_center_unavailable_when_key_missing(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Rear heaters present, but no seat_heater_rear_center key: that seat is unavailable."""
+    d = data()
+    del d["climate_state"]["seat_heater_rear_center"]
+    mock_fleet(aioclient_mock, "online", d)
+    await setup_entry(hass, make_entry(CMD_OPTS))
+    assert hass.states.get(SEAT_RC).state == STATE_UNAVAILABLE
+    assert hass.states.get(SEAT_RL).state == "off"
+    assert hass.states.get(SEAT_RR).state == "off"
+
+
 async def test_cop_level_not_settable_when_unsupported(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
@@ -378,6 +391,19 @@ async def test_defrost_on_off(hass: HomeAssistant, aioclient_mock: AiohttpClient
     await hass.services.async_call(SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: DEFROST}, blocking=True)
     assert hass.states.get(DEFROST).state == "off"
     assert [c[2] for c in posts(aioclient_mock, "set_preconditioning_max")] == [{"on": True}, {"on": False}]
+    assert_only_proxy_posts(aioclient_mock)
+
+
+@pytest.mark.parametrize(("mode", "expected"), [(0, "off"), (1, "off"), (2, "on")])
+async def test_defrost_state_from_mode(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mode: int, expected: str
+) -> None:
+    """defrost_mode 0 off, 1 normal (not max, so off), 2 max (on)."""
+    d = data()
+    d["climate_state"]["defrost_mode"] = mode
+    mock_fleet(aioclient_mock, "online", d)
+    await setup_entry(hass, make_entry(CMD_OPTS))
+    assert hass.states.get(DEFROST).state == expected
     assert_only_proxy_posts(aioclient_mock)
 
 

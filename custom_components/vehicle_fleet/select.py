@@ -53,6 +53,11 @@ def _rear(entity: VehicleFleetSeatHeater) -> bool:
     return entity.get("vehicle_config_rear_seat_heaters") != 0
 
 
+def _rear_center(entity: VehicleFleetSeatHeater) -> bool:
+    """Rear center only when the car has rear heaters and reports this key."""
+    return _rear(entity) and entity.get("climate_state_seat_heater_rear_center") is not None
+
+
 def _third_row(entity: VehicleFleetSeatHeater) -> bool:
     return entity.get("vehicle_config_third_row_seats") not in ("None", None)
 
@@ -74,7 +79,7 @@ DESCRIPTIONS: tuple[SeatHeaterDescription, ...] = (
     SeatHeaterDescription(
         key="climate_state_seat_heater_rear_center",
         position=SEAT_REAR_CENTER,
-        available_fn=_rear,
+        available_fn=_rear_center,
     ),
     SeatHeaterDescription(
         key="climate_state_seat_heater_rear_right", position=SEAT_REAR_RIGHT, available_fn=_rear
