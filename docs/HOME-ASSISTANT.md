@@ -1,4 +1,4 @@
-# Home Assistant integration: `vehicle_fleet` (0.8.7)
+# Home Assistant integration: `vehicle_fleet` (0.8.8)
 
 A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Display name: **Vehicle Fleet**. Works with Tesla vehicles through the official Fleet API, using your own developer application. It is a separate Python package and shares no runtime code with the Node MCP server in `mcp/vehicle-fleet/`; the two share only the version number.
 
@@ -25,7 +25,7 @@ You need the same things as the MCP plugin (see the main README, "Before you sta
 
 1. Settings → Devices & services → Add integration → **Vehicle Fleet**.
 2. Enter your application's client ID and client secret (stored by Home Assistant's *Application credentials*).
-3. Sign in and approve the scopes. Home Assistant stores the refresh token and refreshes the access token itself.
+3. Sign in and approve the scopes (including `energy_device_data`, for Wall Connector live status). Home Assistant stores the refresh token and refreshes the access token itself. If you installed this integration before 0.8.8, sign in again once so the new scope is granted; the Fleet API application at developer.tesla.com must also have the Energy Product Information scope enabled.
 4. Pick the region, or **Auto-detect** (asks `/api/1/users/region` on the North America then Europe endpoint, the same as the MCP server; a reply is used only if it is a Fleet API host).
 
 ## How polling works (no wake, no billed reads while asleep)
@@ -38,7 +38,13 @@ Each poll, per vehicle:
 
 The integration **never wakes the car on its own** and never polls to keep it awake. The only wake is the **Wake** button, and only when commands are enabled and you press it.
 
-- Interval: **15 minutes** by default, **5 minutes** minimum, set in the integration options.
+Each poll, per energy site (same interval; never touches a vehicle):
+
+1. Energy sites are listed from `GET /api/1/products` at setup (unpriced "other", like the vehicle list).
+2. `GET /api/1/energy_sites/{id}/live_status` (a billed data call) for Wall Connector state, power and the VIN of the vehicle on the cable, when the handshake reports one. This also works for a Tesla that is not on the account.
+3. If the token lacks `energy_device_data` (HTTP 403), the integration logs a warning once, leaves vehicle entities running, and skips Wall Connector updates until you sign in again.
+
+- Interval: **15 minutes** by default, **5 minutes** minimum, set in the integration options (Tesla limits energy-site data to one call per site per 5 minutes).
 - A `429` keeps the last values and waits for the `Retry-After` time (at least 1 minute).
 
 ### Cost estimate (estimate, not a fact)
@@ -47,6 +53,7 @@ Tesla bills Fleet API usage by category; check developer.tesla.com for current p
 
 - 15-minute interval = 96 polls a day, about 2,900 a month.
 - `vehicle_data` is made only while the car is already online. Worst case (car online all month): about 2,900 data reads, roughly **$6 a month**. A car that sleeps most of the day costs a fraction of that.
+- Each energy site adds one `live_status` data call per poll, about another 2,900 calls (~$6) a month at 15 minutes, whether or not a car is plugged in.
 - The pricing category of the state read (`GET /api/1/vehicles/{vin}`) is not confirmed (open item in `BACKLOG.md`). If it is billed as a data call, add up to another ~2,900 calls (~$6) a month at 15 minutes.
 - Commands (user actions only) and the Wake button are billed in their own categories.
 
@@ -99,6 +106,7 @@ Device name = the car's display name (the full VIN is not shown on the device pa
 - Update: software version (read-only; no install action).
 - API usage report on its own **Fleet API usage** device: calls and estimated cost per day and month (see above).
 - Device tracker: location (unless turned off). Distance and time to arrival still work when location is off; they come from `drive_state`, not coordinates.
+- Wall Connector (one device per charger, from energy-site `live_status`, when the account has an energy site and the token has `energy_device_data`): connected vehicle last 6 of the VIN (unknown when unplugged; full VIN in a `vin` attribute), status (`unplugged`, `plugged_not_charging`, `charging`; raw code in an attribute), power and fault state, plus last session vehicle (last 6 as the state, kept after unplug; full VIN in a `vin` attribute). A `vehicle_fleet_wall_connector_session` event is fired on plug-in, unplug or VIN change (`din`, `vin`, `vin_last6`, `previous_vin`, timestamps). There is no documented separate car SID; the VIN is the unique car identifier when Tesla reports it. If a `sid` / `vehicle_id` / `session_id` field is present, it is passed through as an attribute. A local Wall Connector integration, where you have one, is still the cheaper source for current, voltage and session energy; this path is for identifying which car charged.
 
 **Only with commands enabled** (each checks the car is already online first and refuses otherwise; nothing wakes the car):
 
@@ -122,7 +130,7 @@ This integration ships **no automations, blueprints or geofence actions**, and n
 
 ## Not in this version
 
-- Energy sites (Powerwall, solar): planned; see `BACKLOG.md`.
+- Energy sites (Powerwall, solar power and settings): planned; see `BACKLOG.md`. Wall Connector live_status entities (VIN, state, power, fault, session event) shipped in 0.8.8.
 - Navigation (share a destination), windows, trunk/frunk and charge port actuation (covers), steering wheel heat level, boombox, keyless driving.
 - `vehicle_data_cached` as a data source.
 - Diagnostics download, repair issues, and a release to the HA Marketplace.

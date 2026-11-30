@@ -79,19 +79,19 @@ def _state(hass: HomeAssistant, suffix: str):
 async def test_polling_counts_state_check_as_other_and_read_as_data(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Asleep: list + summary are "other", no data call. Online: one data read."""
+    """Asleep: vehicle list + products + summary are "other", no data call. Online: one data read."""
     mock_fleet(aioclient_mock, "asleep")
     entry = make_entry()
     await setup_entry(hass, entry)
     tracker = _tracker(hass, entry)
-    assert _counts(tracker.today()) == {"other": (2, 0, 0)}
+    assert _counts(tracker.today()) == {"other": (3, 0, 0)}
 
     mock_fleet(aioclient_mock, "online")
     await entry.runtime_data.vehicles[0].coordinator.async_refresh()
-    assert _counts(tracker.today()) == {"other": (3, 0, 0), "data": (1, 0, 0)}
+    assert _counts(tracker.today()) == {"other": (4, 0, 0), "data": (1, 0, 0)}
     assert _counts(tracker.month()) == _counts(tracker.today())
     assert _state(hass, "data_calls_today").state == "1"
-    assert _state(hass, "other_calls_today_unpriced").state == "3"
+    assert _state(hass, "other_calls_today_unpriced").state == "4"
     assert _state(hass, "wake_calls_today").state == "0"
 
 
@@ -511,7 +511,7 @@ async def test_entities_devices_and_state_classes(
     assert float(cost.state) == pytest.approx(1 / 500)  # one data read
     assert float(_state(hass, "estimated_cost_this_month_after_discount").state) == 0
     assert float(_state(hass, "estimated_cost_today").state) == pytest.approx(1 / 500)
-    assert float(cost.attributes["if_other_billed_as_data_usd"]) == pytest.approx(2 / 500, abs=1e-4)
+    assert float(cost.attributes["if_other_billed_as_data_usd"]) == pytest.approx(3 / 500, abs=1e-4)
     data = _state(hass, "data_calls_today")
     assert data.attributes["not_billed_5xx"] == 0
     assert data.attributes["no_response"] == 0

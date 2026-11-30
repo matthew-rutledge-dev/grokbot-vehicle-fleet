@@ -27,6 +27,7 @@ PROXY = "https://proxy.example.com"
 VEHICLE_URL = f"{BASE}/api/1/vehicles/{VIN}"
 VEHICLE_DATA_URL = f"{VEHICLE_URL}/vehicle_data"
 LIST_URL = f"{BASE}/api/1/vehicles"
+PRODUCTS_URL = f"{BASE}/api/1/products"
 
 
 def product(state: str = "asleep") -> dict[str, Any]:
@@ -119,6 +120,8 @@ def mock_fleet(
     """Register list, summary and (optionally) vehicle_data responses."""
     aioclient_mock.clear_requests()
     aioclient_mock.get(LIST_URL, json={"response": [product(state)], "count": 1})
+    # Vehicle-only products list: no energy sites, so no live_status calls.
+    aioclient_mock.get(PRODUCTS_URL, json={"response": [product(state)]})
     aioclient_mock.get(VEHICLE_URL, json={"response": product(state)})
     aioclient_mock.get(VEHICLE_DATA_URL, json={"response": data or VEHICLE_DATA})
 
