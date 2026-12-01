@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.10
+
+Follow-up fixes for Wall Connector session energy in the Home Assistant integration. The MCP server is unchanged apart from the version number (tool counts unchanged: 26 read-only, 67 with commands on, 71 with both opt-ins).
+
+- The lifetime-meter baseline is established whenever no baseline exists yet, not only at plug-in. A reported field that first appears mid-session (or after an upgrade with a session already in progress) is not used raw. A meter under 1000 kWh is still treated as a lifetime meter when it is much larger than the energy accumulated so far.
+- If a session counter resets in the same poll that shows unplug, `last_session_energy` keeps the energy already accumulated (`max` of that value and `reported - baseline`) instead of becoming 0.
+- If a lifetime meter rolls back below the baseline mid-session, the integration re-baselines and keeps the energy accumulated so far, so later increments still add.
+
 ## 0.8.9
 
 Adds per-session energy on the Home Assistant Wall Connector entities, so you can chart how much each car used. The MCP server is unchanged apart from the version number (tool counts unchanged: 26 read-only, 67 with commands on, 71 with both opt-ins).

@@ -1,4 +1,4 @@
-# Home Assistant integration: `vehicle_fleet` (0.8.9)
+# Home Assistant integration: `vehicle_fleet` (0.8.10)
 
 A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Display name: **Vehicle Fleet**. Works with Tesla vehicles through the official Fleet API, using your own developer application. It is a separate Python package and shares no runtime code with the Node MCP server in `mcp/vehicle-fleet/`; the two share only the version number.
 
@@ -130,7 +130,7 @@ This integration ships **no automations, blueprints or geofence actions**, and n
 
 ## Not in this version
 
-- Energy sites (Powerwall, solar power and settings): planned; see `BACKLOG.md`. Wall Connector live_status entities (VIN, state, power, fault, session event) shipped in 0.8.8; session energy and last-session energy shipped in 0.8.9.
+- Energy sites (Powerwall, solar power and settings): planned; see `BACKLOG.md`. Wall Connector live_status entities (VIN, state, power, fault, session event) shipped in 0.8.8; session energy and last-session energy shipped in 0.8.9 (baseline and unplug fixes in 0.8.10).
 - Navigation (share a destination), windows, trunk/frunk and charge port actuation (covers), steering wheel heat level, boombox, keyless driving.
 - `vehicle_data_cached` as a data source.
 - Diagnostics download, repair issues, and a release to the HA Marketplace.

@@ -655,6 +655,7 @@ async def test_lifetime_energy_field_is_differenced_from_plugin_reading() -> Non
     assert ended is None
     assert start["session_energy"] == 0.0
     assert start["energy_baseline"] == 12500.0
+    assert start["energy_baseline_set"] is True
     assert start["energy_source"] == "reported"
 
     later = {
@@ -665,4 +666,83 @@ async def test_lifetime_energy_field_is_differenced_from_plugin_reading() -> Non
     later_now = datetime(2026, 11, 30, 19, 2, tzinfo=timezone.utc)
     apply_session_energy(start, later, {"energy_kwh": 12504.5}, later_now, 30 * 60)
     assert later["session_energy"] == 4.5
+
+
+def _energy_now(minutes: int = 0):
+    from datetime import datetime, timedelta, timezone
+
+    return datetime(2026, 11, 30, 18, 47, tzinfo=timezone.utc) + timedelta(minutes=minutes)
+
+
+def _energy_snap(*, state: int = 1, power: float = 11370, vin: str | None = VIN) -> dict[str, Any]:
+    return {"vin": vin, "wall_connector_state": state, "wall_connector_power": power}
+
+
+def test_lifetime_check_runs_whenever_baseline_is_missing() -> None:
+    """Baselining is not limited to plug-in, and works for meters under 1000 kWh."""
+    # A new charger under the 1000 kWh cutoff is still a lifetime meter.
+    start: dict[str, Any] = _energy_snap()
+    apply_session_energy({}, start, {"energy_kwh": 250.0}, _energy_now(), 30 * 60)
+    assert start["session_energy"] == 0.0
+    assert start["energy_baseline"] == 250.0
+    assert start["energy_baseline_set"] is True
+
+    later: dict[str, Any] = _energy_snap()
+    apply_session_energy(start, later, {"energy_kwh": 254.5}, _energy_now(15), 30 * 60)
+    assert later["session_energy"] == 4.5
+
+    # The field first appears mid-session (upgrade, or Tesla starts sending it).
+    first: dict[str, Any] = _energy_snap()
+    apply_session_energy({}, first, {}, _energy_now(), 30 * 60)
+    assert first["session_energy"] == 0.0
+    assert first.get("energy_baseline_set") is False
+
+    mid: dict[str, Any] = _energy_snap()
+    apply_session_energy(first, mid, {}, _energy_now(15), 30 * 60)
+    assert mid["session_energy"] == 2.8425
+    assert mid.get("energy_baseline_set") is False
+
+    appeared: dict[str, Any] = _energy_snap()
+    apply_session_energy(mid, appeared, {"energy_kwh": 250.0}, _energy_now(30), 30 * 60)
+    assert appeared["session_energy"] == 2.8425
+    assert appeared["energy_baseline"] == 250.0
+    assert appeared["session_energy"] != 250.0
+
+    after: dict[str, Any] = _energy_snap()
+    apply_session_energy(appeared, after, {"energy_kwh": 254.5}, _energy_now(45), 30 * 60)
+    assert after["session_energy"] == 7.3425
+
+
+def test_unplug_keeps_energy_when_reported_counter_resets() -> None:
+    """A session counter that zeroes on the unplug poll must not wipe last_session_energy."""
+    start: dict[str, Any] = _energy_snap()
+    apply_session_energy({}, start, {"energy_added_kwh": 1.25}, _energy_now(), 30 * 60)
+    mid: dict[str, Any] = _energy_snap()
+    apply_session_energy(start, mid, {"energy_added_kwh": 4.0}, _energy_now(15), 30 * 60)
+    assert mid["session_energy"] == 4.0
+
+    end: dict[str, Any] = _energy_snap(state=2, power=0, vin=None)
+    ended = apply_session_energy(mid, end, {"energy_added_kwh": 0}, _energy_now(30), 30 * 60)
+    assert ended is not None
+    assert ended["energy_kwh"] == 4.0
+    assert end["last_session_energy"] == 4.0
+    assert end["session_energy"] == 4.0
+
+
+def test_meter_rollback_rebaselines_and_keeps_accumulated_energy() -> None:
+    """If a lifetime meter drops below the baseline, keep energy so far and re-baseline."""
+    start: dict[str, Any] = _energy_snap()
+    apply_session_energy({}, start, {"energy_kwh": 12500.0}, _energy_now(), 30 * 60)
+    mid: dict[str, Any] = _energy_snap()
+    apply_session_energy(start, mid, {"energy_kwh": 12504.5}, _energy_now(15), 30 * 60)
+    assert mid["session_energy"] == 4.5
+
+    rolled: dict[str, Any] = _energy_snap()
+    apply_session_energy(mid, rolled, {"energy_kwh": 100.0}, _energy_now(30), 30 * 60)
+    assert rolled["session_energy"] == 4.5
+    assert rolled["energy_baseline"] == 100.0
+
+    after: dict[str, Any] = _energy_snap()
+    apply_session_energy(rolled, after, {"energy_kwh": 103.0}, _energy_now(45), 30 * 60)
+    assert after["session_energy"] == 7.5
 

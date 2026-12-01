@@ -165,6 +165,10 @@ _ENERGY_WH_KEYS = (
 # A single Wall Connector session is well below this; values at or above are
 # treated as a lifetime meter and differenced from the reading at plug-in.
 _LIFETIME_ENERGY_KWH = 1000.0
+# A reported value this many kWh above the energy already accumulated this
+# session (and at least twice that total) is also treated as a lifetime meter.
+# This catches a new charger whose lifetime total is still under 1000 kWh.
+_LIFETIME_ABOVE_SESSION_KWH = 20.0
 _WATTS_PER_KWH_SECOND = 3_600_000.0
 
 
@@ -238,24 +242,74 @@ def _integrate_kwh(prev: dict[str, Any], power: float | None, now: datetime, max
     return _round_kwh(energy)
 
 
+def _session_so_far(prev: dict[str, Any]) -> float:
+    """Energy already accumulated in the current session, or 0."""
+    return _float_or_none(prev.get("session_energy")) or 0.0
+
+
+def _baseline_is_set(data: dict[str, Any]) -> bool:
+    """True once a reported meter has been classified (session or lifetime)."""
+    return bool(data.get("energy_baseline_set"))
+
+
+def is_lifetime_meter(reported: float, session_so_far: float) -> bool:
+    """True when a reported reading is a running meter, not this session's energy."""
+    if reported >= _LIFETIME_ENERGY_KWH:
+        return True
+    session_so_far = max(session_so_far, 0.0)
+    return reported > session_so_far + _LIFETIME_ABOVE_SESSION_KWH and reported > session_so_far * 2
+
+
+def _apply_reported(prev: dict[str, Any], reported: float) -> tuple[float, float, float]:
+    """Turn a reported reading into (session_energy, baseline, offset).
+
+    The lifetime / baseline check runs whenever no baseline exists yet, not
+    only at plug-in: a field that first appears mid-session, or after an
+    upgrade with a session already in progress, must not be used raw.
+
+    If the meter rolls back below the baseline, re-baseline and keep the
+    energy accumulated so far (offset), so later increments still add.
+    """
+    prev_energy = _session_so_far(prev)
+    if _baseline_is_set(prev):
+        baseline = _float_or_none(prev.get("energy_baseline")) or 0.0
+        offset = _float_or_none(prev.get("energy_offset")) or 0.0
+        if reported < baseline:
+            return prev_energy, reported, prev_energy
+        return _round_kwh(offset + (reported - baseline)), baseline, offset
+    if is_lifetime_meter(reported, prev_energy):
+        return prev_energy, reported, prev_energy
+    return _round_kwh(reported), 0.0, 0.0
+
+
+def _reported_fields(energy: float, baseline: float, offset: float) -> dict[str, Any]:
+    return {
+        "session_energy": _round_kwh(energy),
+        "energy_source": "reported",
+        "energy_baseline": baseline,
+        "energy_offset": offset,
+        "energy_baseline_set": True,
+    }
+
+
 def _start_session_energy(item: dict[str, Any], power: float | None, started: str) -> dict[str, Any]:
     """Energy fields for a session that just began (or was first seen plugged in)."""
     reported = reported_energy_kwh(item)
-    baseline = 0.0
-    energy = 0.0
-    source = "integrated"
-    if reported is not None:
-        source = "reported"
-        if reported >= _LIFETIME_ENERGY_KWH:
-            baseline = reported
-            energy = 0.0
-        else:
-            energy = reported
+    if reported is None:
+        return {
+            "session_energy": 0.0,
+            "session_started": started,
+            "energy_source": "integrated",
+            "energy_baseline": None,
+            "energy_offset": 0.0,
+            "energy_baseline_set": False,
+            "energy_last_power": power,
+            "energy_last_at": started,
+        }
+    energy, baseline, offset = _apply_reported({}, reported)
     return {
-        "session_energy": _round_kwh(energy),
+        **_reported_fields(energy, baseline, offset),
         "session_started": started,
-        "energy_source": source,
-        "energy_baseline": baseline,
         "energy_last_power": power,
         "energy_last_at": started,
     }
@@ -310,8 +364,10 @@ def apply_session_energy(
         else:
             reported = reported_energy_kwh(item)
             if reported is not None:
-                baseline = _float_or_none(prev.get("energy_baseline")) or 0.0
-                ended_energy = _round_kwh(reported - baseline)
+                energy, _baseline, _offset = _apply_reported(prev, reported)
+                # If the session counter resets in the unplug sample, keep the
+                # energy already accumulated instead of recording 0.
+                ended_energy = _round_kwh(max(_session_so_far(prev), energy))
                 source = "reported"
             else:
                 ended_energy = _integrate_kwh(prev, snapshot.get("wall_connector_power"), now, max_dt)
@@ -335,18 +391,15 @@ def apply_session_energy(
     elif cur_plugged:
         reported = reported_energy_kwh(item)
         if reported is not None:
-            baseline = _float_or_none(prev.get("energy_baseline")) or 0.0
-            energy = _round_kwh(reported - baseline)
-            source = "reported"
-            snapshot["energy_baseline"] = baseline
+            energy, baseline, offset = _apply_reported(prev, reported)
+            snapshot.update(_reported_fields(energy, baseline, offset))
         else:
-            energy = _integrate_kwh(prev, snapshot.get("wall_connector_power"), now, max_dt)
-            source = prev.get("energy_source") or "integrated"
-            if "energy_baseline" in prev:
-                snapshot["energy_baseline"] = prev["energy_baseline"]
-        snapshot["session_energy"] = energy
+            snapshot["session_energy"] = _integrate_kwh(prev, snapshot.get("wall_connector_power"), now, max_dt)
+            snapshot["energy_source"] = prev.get("energy_source") or "integrated"
+            for key in ("energy_baseline", "energy_offset", "energy_baseline_set"):
+                if key in prev:
+                    snapshot[key] = prev[key]
         snapshot["session_started"] = prev.get("session_started") or now_iso
-        snapshot["energy_source"] = source
         snapshot["energy_last_power"] = snapshot.get("wall_connector_power")
         snapshot["energy_last_at"] = now_iso
     else:
@@ -355,7 +408,14 @@ def apply_session_energy(
             snapshot["session_started"] = snapshot.get("last_session_started")
             snapshot["energy_source"] = snapshot.get("last_session_energy_source")
         else:
-            for key in ("session_energy", "session_started", "energy_source", "energy_baseline"):
+            for key in (
+                "session_energy",
+                "session_started",
+                "energy_source",
+                "energy_baseline",
+                "energy_offset",
+                "energy_baseline_set",
+            ):
                 if key in prev:
                     snapshot[key] = prev[key]
         snapshot["energy_last_power"] = None
