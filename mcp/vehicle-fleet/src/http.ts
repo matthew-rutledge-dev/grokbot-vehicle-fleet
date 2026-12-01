@@ -17,6 +17,12 @@ export type FetchLike = (url: string, init: Record<string, unknown>) => Promise<
   text(): Promise<string>;
   /** Raw bytes; used only for binary downloads (a PDF invoice). Test fakes may leave it out. */
   arrayBuffer?(): Promise<ArrayBuffer>;
+  /**
+   * Optional body stream. When present, a binary download reads from it and cancels
+   * once the size cap is exceeded, so a missing or understated Content-Length cannot
+   * buffer an oversized body. Test fakes may leave it out.
+   */
+  body?: ReadableStream<Uint8Array> | null;
 }>;
 
 export const defaultFetch: FetchLike = (url, init) =>
@@ -103,13 +109,8 @@ export class Http {
     }
     if (opts.binary && res.status < 400) {
       const contentType = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-      const declared = Number(res.headers.get("content-length"));
-      if (Number.isFinite(declared) && declared > opts.binary.maxBytes) {
-        return { status: res.status, headers: res.headers, body: { binary: true, contentType, size: declared, bytes: null } satisfies BinaryBody };
-      }
-      const buf = res.arrayBuffer ? Buffer.from(await res.arrayBuffer()) : Buffer.from(await res.text(), "latin1");
-      const bytes = buf.length > opts.binary.maxBytes ? null : buf;
-      return { status: res.status, headers: res.headers, body: { binary: true, contentType, size: buf.length, bytes } satisfies BinaryBody };
+      const body = await readBinaryCapped(res, opts.binary.maxBytes);
+      return { status: res.status, headers: res.headers, body: { binary: true, contentType, ...body } satisfies BinaryBody };
     }
     const text = await res.text();
     let parsed: unknown = undefined;
@@ -123,6 +124,68 @@ export class Http {
     }
     if (res.status >= 400) throw mapFleetError(res.status, parsed, res.headers);
     return { status: res.status, body: parsed, headers: res.headers };
+  }
+}
+
+
+/**
+ * Read a binary body up to maxBytes. If Content-Length is already over the cap, the
+ * stream is cancelled and nothing is buffered. Otherwise the body is read in chunks
+ * and cancelled as soon as the cap is exceeded (covers a missing or understated
+ * Content-Length). Returns bytes: null when the body is over the cap. A cancel or
+ * abort from that path is swallowed so the caller gets this result, not a raw
+ * AbortError.
+ */
+async function readBinaryCapped(
+  res: Awaited<ReturnType<FetchLike>>,
+  maxBytes: number,
+): Promise<{ size: number; bytes: Buffer | null }> {
+  const declared = Number(res.headers.get("content-length"));
+  const declaredOver = Number.isFinite(declared) && declared > maxBytes;
+  if (declaredOver) {
+    await cancelBody(res.body);
+    return { size: declared, bytes: null };
+  }
+  if (res.body && typeof res.body.getReader === "function") {
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        size += value.byteLength;
+        if (size > maxBytes) {
+          await cancelReader(reader);
+          return { size, bytes: null };
+        }
+        chunks.push(value);
+      }
+    } catch (e) {
+      if (size > maxBytes) return { size, bytes: null };
+      throw e;
+    }
+    return { size, bytes: Buffer.concat(chunks, size) };
+  }
+  const buf = res.arrayBuffer ? Buffer.from(await res.arrayBuffer()) : Buffer.from(await res.text(), "latin1");
+  return { size: buf.length, bytes: buf.length > maxBytes ? null : buf };
+}
+
+async function cancelBody(body: ReadableStream<Uint8Array> | null | undefined): Promise<void> {
+  if (!body || typeof body.cancel !== "function") return;
+  try {
+    await body.cancel("payload_too_large");
+  } catch {
+    // already closed, or a test fake without cancel
+  }
+}
+
+async function cancelReader(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+  try {
+    await reader.cancel("payload_too_large");
+  } catch {
+    // already closed
   }
 }
 

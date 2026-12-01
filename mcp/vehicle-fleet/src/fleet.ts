@@ -59,6 +59,19 @@ export const NEARBY_SITES_TTL_MS = 60_000;
 export const CHARGING_HISTORY_TTL_MS = 5 * 60_000;
 /** A charging invoice PDF is a page or two; anything bigger is not downloaded into memory. */
 export const INVOICE_MAX_BYTES = 2 * 1024 * 1024;
+/**
+ * Path-safe invoice id: 1–128 of [A-Za-z0-9._-], with at least one letter or digit.
+ * `.` and `..` (and other punctuation-only strings) are rejected so they cannot
+ * change the request path.
+ */
+export const INVOICE_ID_RE = /^(?=.*[A-Za-z0-9])[A-Za-z0-9._-]{1,128}$/;
+
+export function isInvoiceId(id: string): boolean {
+  return INVOICE_ID_RE.test(id);
+}
+
+export const INVOICE_ID_REFUSAL =
+  "id must be the invoice id (letters, digits, . _ -; at least one letter or digit; up to 128 characters) from get_charging_history; nothing was sent.";
 export const BACKUP_TIME_TTL_MS = 60_000;
 export const TARIFF_TTL_MS = 60 * 60_000;
 export const ENERGY_LIVE_TTL_MS = 60_000;
@@ -359,6 +372,9 @@ export class FleetClient {
    * is null above that). Not cached: an invoice is a billing document.
    */
   async chargingInvoice(id: string, deadline?: number): Promise<BinaryBody> {
+    if (!isInvoiceId(id)) {
+      throw new LocalRefusal("invalid_arguments", INVOICE_ID_REFUSAL);
+    }
     this.limiter.take("data", "account:charging");
     const base = await this.resolveBaseUrl(deadline);
     const token = await this.tokens.getAccessToken({ timeoutMs: this.capTimeout(deadline, HTTP_DEFAULT_TIMEOUT_MS) });

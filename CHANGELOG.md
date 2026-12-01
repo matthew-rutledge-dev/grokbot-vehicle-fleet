@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.1
+
+Follow-up docs and hardening. No new tools and no command-tool changes (tool counts unchanged: 31 read-only, 72 with commands on, 76 with both opt-ins).
+
+- README and the setup skill: a short "Install from the self-hosted marketplace" section for the unofficial Grok Build marketplace (`matthew-rutledge-dev/grokbot-plugins`), used until the official listing lands. The pinned version there can lag behind the latest release.
+- Invoice ids must contain at least one letter or digit, so `.` and `..` are rejected before the request URL is built.
+- Binary downloads (invoices) enforce the 2 MB cap while streaming, not only from `Content-Length`, so a missing or understated `Content-Length` cannot pull an oversized body into memory.
+
 ## 0.9.0
 
 Home Assistant location pack, and five new read-only MCP tools. No command tools, no wakes, no new Home Assistant API calls.

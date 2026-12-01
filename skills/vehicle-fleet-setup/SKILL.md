@@ -9,6 +9,17 @@ Never run silently. Never ask for secrets in chat; the operator sets plugin vari
 
 Scope: this plugin is the request and command path only. Event triggers and telemetry alerts (charge, plug, doors, Sentry, battery, updates, grid outage) are set up in the event bridge's Tesla adapter (a separate, self-hosted project, not part of this repository; the reference one is `grok-bot-universal-bridge`'s `adapters/tesla`), not here; see the README section "Event triggers and telemetry alerts".
 
+## Install from the self-hosted marketplace
+
+Until the official Grok Build marketplace listing is available, you can install this plugin from the unofficial self-hosted marketplace:
+
+```bash
+grok plugin marketplace add matthew-rutledge-dev/grokbot-plugins
+grok plugin install grokbot-vehicle-fleet --trust
+```
+
+The pinned version in that marketplace can lag behind the latest release in this repository. For a local checkout of the latest code, see the README install section. Then continue with the steps below.
+
 ## 1. Developer app (operator, on developer.tesla.com)
 
 - Create an application; note the client ID (and secret).

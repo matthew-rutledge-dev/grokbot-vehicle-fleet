@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { FleetApiError, LocalRefusal } from "../errors.js";
 import type { ToolArgs, ToolContext } from "../context.js";
 import type { BinaryBody } from "../http.js";
-import { INVOICE_MAX_BYTES } from "../fleet.js";
+import { INVOICE_ID_REFUSAL, INVOICE_MAX_BYTES, isInvoiceId } from "../fleet.js";
 import { maskVin, roundCoord } from "../redact.js";
 import { pick } from "./extract.js";
 import { rewrite } from "./rewrite.js";
@@ -28,7 +28,6 @@ const MAX_SESSIONS = 50;
 const MAX_FEES = 10;
 /** Cap on the PDF returned inline (base64 is about a third larger). */
 export const INVOICE_INLINE_MAX_BYTES = 600_000;
-const INVOICE_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 
 export const SESSION_FIELDS = [
@@ -256,8 +255,8 @@ export const CHARGING_TOOLS: ToolDef[] = [
     },
     handler: async (args: ToolArgs, ctx: ToolContext) => {
       const id = typeof args.id === "string" ? args.id.trim() : "";
-      if (!INVOICE_ID_RE.test(id)) {
-        throw new LocalRefusal("invalid_arguments", "id must be the invoice id (letters, digits, . _ -; up to 128 characters) from get_charging_history; nothing was sent.");
+      if (!isInvoiceId(id)) {
+        throw new LocalRefusal("invalid_arguments", INVOICE_ID_REFUSAL);
       }
       if (args.include_pdf !== undefined && typeof args.include_pdf !== "boolean") {
         throw new LocalRefusal("invalid_arguments", "include_pdf must be true or false; nothing was sent.");
