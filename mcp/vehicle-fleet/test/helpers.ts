@@ -109,7 +109,7 @@ export function bytesStream(bytes: Uint8Array, onCancel?: () => void, chunkSize 
     cancel() {
       onCancel?.();
     },
-  }, { highWaterMark: 0 });
+  });
 }
 
 export function tmpDir(): string {

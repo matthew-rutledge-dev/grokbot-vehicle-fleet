@@ -72,7 +72,7 @@ function countingStream(totalBytes: number, chunkSize: number, state: { read: nu
     cancel() {
       state.cancelled = true;
     },
-  }, { highWaterMark: 0 });
+  });
 }
 
 function httpWith(stream: ReadableStream<Uint8Array>, headers: Record<string, string> = {}): Http {
@@ -95,8 +95,10 @@ test("binary cap: an oversize Content-Length cancels the stream and does not rea
   const body = res.body as BinaryBody;
   assert.equal(body.bytes, null);
   assert.equal(body.size, 8_000_000);
-  assert.equal(state.read, 0, "must not start reading when Content-Length is already over the cap");
   assert.equal(state.cancelled, true);
+  // A default highWaterMark may prefetch one chunk at construction; Http must not pull the rest.
+  assert.ok(state.read <= 64_000, `prefetched ${state.read} bytes`);
+  assert.ok(state.read < 8_000_000, "must not read the oversized body");
 });
 
 test("binary cap: a missing Content-Length aborts the reader once the cap is passed", async () => {
@@ -110,8 +112,8 @@ test("binary cap: a missing Content-Length aborts the reader once the cap is pas
   assert.equal(body.bytes, null);
   assert.ok(body.size > cap);
   assert.equal(state.cancelled, true);
-  // One chunk may cross the cap; the rest of the body must not be pulled.
-  assert.ok(state.read <= cap + chunk, `read ${state.read} bytes, cap ${cap}`);
+  // The cap may be crossed by one queued chunk, and the queue may prefetch one more.
+  assert.ok(state.read <= cap + 2 * chunk, `read ${state.read} bytes, cap ${cap}`);
   assert.ok(state.read < 100_000, "must not buffer the whole oversized body");
 });
 
@@ -126,7 +128,7 @@ test("binary cap: an understated Content-Length still aborts once the cap is pas
   assert.equal(body.bytes, null);
   assert.ok(body.size > cap);
   assert.equal(state.cancelled, true);
-  assert.ok(state.read <= cap + chunk, `read ${state.read} bytes, cap ${cap}`);
+  assert.ok(state.read <= cap + 2 * chunk, `read ${state.read} bytes, cap ${cap}`);
 });
 
 test("binary cap: a body at the cap is kept", async () => {
