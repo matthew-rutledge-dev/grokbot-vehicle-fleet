@@ -17,7 +17,10 @@ export const READ_TOOLS = [
   "get_recent_alerts", "get_release_notes", "get_service_status", "get_warranty", "get_recalls",
   "list_energy_sites", "get_energy_live_status", "get_energy_site_info", "get_energy_history",
   "get_security_status", "get_media_state", "get_schedules", "get_wall_connector_charge_history",
+  "get_charging_history", "get_charging_invoice", "get_backup_time_remaining", "get_tariff_rate",
 ];
+/** Location tools: listed unless TESLA_FLEET_ENABLE_LOCATION is off. */
+export const LOCATION_TOOLS = ["get_location", "get_nearby_charging_sites"];
 export const VEHICLE_COMMANDS = [
   "wake_vehicle", "climate_warm_up", "door_lock", "door_unlock", "actuate_trunk", "climate_start", "climate_stop",
   "set_temps", "set_seat_heater", "set_steering_wheel_heater", "set_cabin_overheat_protection", "set_defrost_max",
@@ -43,7 +46,7 @@ export const PROXY = "https://proxy.example.com";
 export const SEED = "seed-refresh-token-EXAMPLE-0001";
 
 export type Call = { method: string; url: string; body?: string; headers: Record<string, string>; dispatcher?: unknown };
-export type Reply = { status: number; body?: unknown; headers?: Record<string, string> };
+export type Reply = { status: number; body?: unknown; headers?: Record<string, string>; /** Raw bytes (a PDF); sent through arrayBuffer(). */ bytes?: Uint8Array };
 export type Route = (call: Call, n: number) => Reply | Promise<Reply>;
 
 export function fakeFetch(routes: Record<string, Route>) {
@@ -66,7 +69,13 @@ export function fakeFetch(routes: Record<string, Route>) {
     counts.set(key, n);
     const r = await route(call, n);
     const text = r.body === undefined ? "" : typeof r.body === "string" ? r.body : JSON.stringify(r.body);
-    return { status: r.status, headers: new Headers(r.headers ?? {}), text: async () => text };
+    const bytes = r.bytes;
+    return {
+      status: r.status,
+      headers: new Headers(r.headers ?? {}),
+      text: async () => text,
+      arrayBuffer: bytes ? async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer : undefined,
+    };
   };
   return { impl, calls };
 }

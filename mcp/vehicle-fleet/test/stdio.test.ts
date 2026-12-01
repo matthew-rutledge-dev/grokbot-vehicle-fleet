@@ -12,7 +12,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { COMMANDS, OPT_IN_COMMANDS, READ_TOOLS, VIN, fixtureData, tmpDir } from "./helpers.js";
+import { COMMANDS, LOCATION_TOOLS, OPT_IN_COMMANDS, READ_TOOLS, VIN, fixtureData, tmpDir } from "./helpers.js";
 
 const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const entry = path.join(pkgDir, "dist", "index.js");
@@ -84,12 +84,12 @@ test("initialize + default (placeholders) = read-only: no command tools", async 
   try {
     assert.equal(c.getServerVersion()?.name, "vehicle-fleet");
     const names = (await c.listTools()).tools.map((t) => t.name).sort();
-    assert.deepEqual(names, [...READ_TOOLS, "get_location"].sort());
+    assert.deepEqual(names, [...READ_TOOLS, ...LOCATION_TOOLS].sort());
     const res = await c.callTool({ name: "door_lock", arguments: { confirm: true, user_request: "lock" } });
     assert.equal(text(res).readOnly, true);
     const b = text(await c.callTool({ name: "describe_boundary", arguments: {} }));
     assert.match(String(b.readOnlyStatus), /unexpanded placeholder/);
-    assert.equal(names.length, 26);
+    assert.equal(names.length, 31);
     const u = text(await c.callTool({ name: "get_api_usage", arguments: {} }));
     assert.equal(u.ok, true);
     assert.equal(u.localEstimate, true);
@@ -106,8 +106,8 @@ test("TESLA_FLEET_READ_ONLY=false exposes commands; no confirm = dry-run with ze
   const c = await connect({ ...live(), TESLA_FLEET_READ_ONLY: "false" });
   try {
     const names = (await c.listTools()).tools.map((t) => t.name).sort();
-    assert.deepEqual(names, [...READ_TOOLS, ...COMMANDS, "get_location"].sort());
-    assert.equal(names.length, 67);
+    assert.deepEqual(names, [...READ_TOOLS, ...COMMANDS, ...LOCATION_TOOLS].sort());
+    assert.equal(names.length, 72);
     assert.ok(names.includes("get_api_usage"));
     const before = hits.length;
     const b = text(await c.callTool({ name: "door_lock", arguments: {} }));
@@ -191,8 +191,8 @@ test("opt-in commands over stdio: placeholders = off; both flags on (with comman
   try {
     const tools = (await on.listTools()).tools;
     const names = tools.map((t) => t.name).sort();
-    assert.deepEqual(names, [...READ_TOOLS, ...COMMANDS, ...OPT_IN_COMMANDS, "get_location"].sort());
-    assert.equal(names.length, 71);
+    assert.deepEqual(names, [...READ_TOOLS, ...COMMANDS, ...OPT_IN_COMMANDS, ...LOCATION_TOOLS].sort());
+    assert.equal(names.length, 76);
     assert.ok(!JSON.stringify(tools).includes("7391"));
     const before = hits.length;
     const b = text(await on.callTool({ name: "set_valet_mode", arguments: { on: true, vin: VIN } }));
@@ -206,7 +206,7 @@ test("opt-in commands over stdio: placeholders = off; both flags on (with comman
   try {
     const names = (await ro.listTools()).tools.map((t) => t.name);
     for (const n of OPT_IN_COMMANDS) assert.ok(!names.includes(n), `${n} hidden read-only`);
-    assert.equal(names.length, 26, "read-only with both opt-ins on: exactly the 26 read tools");
+    assert.equal(names.length, 31, "read-only with both opt-ins on: exactly the 31 read tools");
   } finally {
     await ro.close();
   }

@@ -156,6 +156,8 @@ def _is_location_key(key: str) -> bool:
         "drive_state_latitude",
         "drive_state_longitude",
         "drive_state_heading",
+        "drive_state_shift_state",
+        "drive_state_gps_as_of",
         "drive_state_native_latitude",
         "drive_state_native_longitude",
         "drive_state_corrected_latitude",

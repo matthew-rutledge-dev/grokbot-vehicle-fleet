@@ -14,6 +14,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    DEGREE,
     PERCENTAGE,
     EntityCategory,
     UnitOfEnergy,
@@ -22,6 +23,7 @@ from homeassistant.const import (
     UnitOfPressure,
     UnitOfSpeed,
     UnitOfTemperature,
+    UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -31,7 +33,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.variance import ignore_variance
 
 from . import VehicleFleetConfigEntry
-from .const import DOMAIN, VEHICLE_STATES, WALL_CONNECTOR_STATES
+from .const import DOMAIN, STATE_ONLINE, VEHICLE_STATES, WALL_CONNECTOR_STATES
 from .energy import EnergySiteCoordinator, vin_last6
 from .entity import VehicleFleetEntity, WallConnectorEntity
 from .usage_sensor import USAGE_DESCRIPTIONS, UsageSensor
@@ -54,6 +56,9 @@ class VehicleFleetSensorDescription(SensorEntityDescription):
 
     value_fn: Callable[[Any], StateType] = lambda x: x
     unavailable_if_none: bool = False
+    # Route and gear values are only trusted while the car is online: a sleeping
+    # car keeps its last values, which would show a finished trip.
+    online_only: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -61,6 +66,27 @@ class VehicleFleetTimeDescription(SensorEntityDescription):
     """A remaining-time field shown as a timestamp (now + minutes)."""
 
     variance: int = 1
+
+
+# Fields where Tesla's null is a real answer (parked: speed 0, no gear).
+NULL_MEANS_VALUE = frozenset({"drive_state_speed", "drive_state_shift_state"})
+GEARS = {"P": "parked", "D": "drive", "R": "reverse", "N": "neutral"}
+COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+MAX_STATE_LEN = 255
+
+
+def _text(value: Any) -> StateType:
+    """A non-empty text state, cut to Home Assistant's 255 character limit."""
+    if isinstance(value, str) and value.strip():
+        return value.strip()[:MAX_STATE_LEN]
+    return None
+
+
+def _compass(heading: Any) -> str | None:
+    """Eight-point compass name for a heading in degrees."""
+    if isinstance(heading, bool) or not isinstance(heading, int | float):
+        return None
+    return COMPASS[int(((heading % 360) + 22.5) // 45) % 8]
 
 
 def _tire(pos: str) -> VehicleFleetSensorDescription:
@@ -170,6 +196,49 @@ DESCRIPTIONS: tuple[VehicleFleetSensorDescription, ...] = (
     ),
 )
 
+# Created only when the Location option is on; the coordinator drops the source
+# fields when it is off. Each one is unavailable when Tesla does not send the field.
+LOCATION_DESCRIPTIONS: tuple[VehicleFleetSensorDescription, ...] = (
+    VehicleFleetSensorDescription(
+        key="drive_state_active_route_destination",
+        value_fn=_text,
+        unavailable_if_none=True,
+        online_only=True,
+    ),
+    VehicleFleetSensorDescription(
+        key="drive_state_active_route_traffic_minutes_delay",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        device_class=SensorDeviceClass.DURATION,
+        suggested_display_precision=0,
+        unavailable_if_none=True,
+        online_only=True,
+    ),
+    VehicleFleetSensorDescription(
+        key="drive_state_active_route_energy_at_arrival",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        device_class=SensorDeviceClass.BATTERY,
+        unavailable_if_none=True,
+        online_only=True,
+    ),
+    VehicleFleetSensorDescription(
+        key="drive_state_shift_state",
+        options=list(GEARS.values()),
+        device_class=SensorDeviceClass.ENUM,
+        # Fleet sends null while parked; the key itself is present on an online read.
+        value_fn=lambda v: GEARS.get(v, None) if isinstance(v, str) else "parked",
+        online_only=True,
+    ),
+    VehicleFleetSensorDescription(
+        key="drive_state_heading",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=DEGREE,
+        suggested_display_precision=0,
+        unavailable_if_none=True,
+    ),
+)
+
 TIME_DESCRIPTIONS: tuple[VehicleFleetTimeDescription, ...] = (
     VehicleFleetTimeDescription(
         key="charge_state_minutes_to_full_charge",
@@ -219,6 +288,13 @@ async def async_setup_entry(
     for vehicle in entry.runtime_data.vehicles:
         entities.extend(VehicleFleetSensor(vehicle, d) for d in DESCRIPTIONS)
         entities.extend(VehicleFleetTimeSensor(vehicle, d) for d in TIME_DESCRIPTIONS)
+        if entry.runtime_data.location:
+            entities.extend(
+                VehicleFleetHeadingSensor(vehicle, d)
+                if d.key == "drive_state_heading"
+                else VehicleFleetSensor(vehicle, d)
+                for d in LOCATION_DESCRIPTIONS
+            )
         entities.append(VehicleFleetDataAgeSensor(vehicle))
     data = entry.runtime_data
     entities.extend(
@@ -263,8 +339,13 @@ class VehicleFleetSensor(VehicleFleetEntity, SensorEntity):
         """Hide route distance when there is no active route."""
         if not super().available:
             return False
+        if self.entity_description.online_only and self.get("state") != STATE_ONLINE:
+            return False
         if self.entity_description.unavailable_if_none and self._value is None:
             return False
+        if self.entity_description.key == "drive_state_shift_state":
+            # The key is missing (not just null) when Tesla sent no drive state.
+            return "drive_state_shift_state" in (self.coordinator.data or {})
         return True
 
     @property
@@ -272,13 +353,23 @@ class VehicleFleetSensor(VehicleFleetEntity, SensorEntity):
         """Return the (last known) value.
 
         ``drive_state_speed`` is null while parked; the value function turns
-        that into 0, matching HA core tesla_fleet. Other sensors stay unknown
-        when the field is missing.
+        that into 0, matching HA core tesla_fleet. ``drive_state_shift_state``
+        is null in the same way and becomes ``parked``. Other sensors stay
+        unknown when the field is missing.
         """
         value = self._value
-        if value is None and self.entity_description.key != "drive_state_speed":
+        if value is None and self.entity_description.key not in NULL_MEANS_VALUE:
             return None
         return self.entity_description.value_fn(value)
+
+
+class VehicleFleetHeadingSensor(VehicleFleetSensor):
+    """Heading in degrees, with the compass direction as an attribute."""
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Eight-point compass direction (N, NE, ...)."""
+        return {"compass": _compass(self._value)}
 
 
 class VehicleFleetTimeSensor(VehicleFleetEntity, SensorEntity):

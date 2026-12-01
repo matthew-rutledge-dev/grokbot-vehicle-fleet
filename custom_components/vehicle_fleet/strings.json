@@ -223,6 +223,27 @@
       },
       "wall_connector_last_session_energy": {
         "name": "Last session energy"
+      },
+      "drive_state_active_route_destination": {
+        "name": "Destination"
+      },
+      "drive_state_active_route_traffic_minutes_delay": {
+        "name": "Traffic delay"
+      },
+      "drive_state_active_route_energy_at_arrival": {
+        "name": "Battery on arrival"
+      },
+      "drive_state_shift_state": {
+        "name": "Gear",
+        "state": {
+          "parked": "Parked",
+          "drive": "Drive",
+          "reverse": "Reverse",
+          "neutral": "Neutral"
+        }
+      },
+      "drive_state_heading": {
+        "name": "Heading"
       }
     },
     "binary_sensor": {
@@ -278,6 +299,9 @@
     "device_tracker": {
       "location": {
         "name": "Location"
+      },
+      "destination": {
+        "name": "Destination"
       }
     },
     "lock": {

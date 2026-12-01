@@ -15,6 +15,8 @@ export type FetchLike = (url: string, init: Record<string, unknown>) => Promise<
   status: number;
   headers: Headers;
   text(): Promise<string>;
+  /** Raw bytes; used only for binary downloads (a PDF invoice). Test fakes may leave it out. */
+  arrayBuffer?(): Promise<ArrayBuffer>;
 }>;
 
 export const defaultFetch: FetchLike = (url, init) =>
@@ -30,7 +32,15 @@ export type RequestOptions = {
   timeoutMs?: number;
   /** A public, non-Tesla endpoint (e.g. NHTSA): never sent a token, not counted as Fleet API usage. */
   external?: boolean;
+  /**
+   * Binary download (a PDF): on success the body is a BinaryBody instead of parsed JSON. Errors
+   * (status >= 400) are still JSON and mapped as usual. Asks for application/pdf.
+   */
+  binary?: { maxBytes: number };
 };
+
+/** Body of a successful binary request. `bytes` is null when the download was over maxBytes. */
+export type BinaryBody = { binary: true; contentType: string; size: number; bytes: Buffer | null };
 
 export type HttpResponse = { status: number; body: unknown; headers: Headers };
 
@@ -62,7 +72,7 @@ export class Http {
   }
 
   private async send(opts: RequestOptions, category: UsageCategory): Promise<HttpResponse> {
-    const headers: Record<string, string> = { "User-Agent": USER_AGENT, Accept: "application/json" };
+    const headers: Record<string, string> = { "User-Agent": USER_AGENT, Accept: opts.binary ? "application/pdf, application/json" : "application/json" };
     let body: string | undefined;
     if (opts.form) {
       headers["Content-Type"] = "application/x-www-form-urlencoded";
@@ -90,6 +100,16 @@ export class Http {
     if (!opts.external) {
       await this.usage?.record(category, res.status);
       if (category !== "auth" && res.status < 500) this.billable++;
+    }
+    if (opts.binary && res.status < 400) {
+      const contentType = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+      const declared = Number(res.headers.get("content-length"));
+      if (Number.isFinite(declared) && declared > opts.binary.maxBytes) {
+        return { status: res.status, headers: res.headers, body: { binary: true, contentType, size: declared, bytes: null } satisfies BinaryBody };
+      }
+      const buf = res.arrayBuffer ? Buffer.from(await res.arrayBuffer()) : Buffer.from(await res.text(), "latin1");
+      const bytes = buf.length > opts.binary.maxBytes ? null : buf;
+      return { status: res.status, headers: res.headers, body: { binary: true, contentType, size: buf.length, bytes } satisfies BinaryBody };
     }
     const text = await res.text();
     let parsed: unknown = undefined;

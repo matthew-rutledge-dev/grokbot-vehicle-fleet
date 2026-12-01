@@ -36,7 +36,9 @@ Read tools need no confirm and never wake the car.
 - "How's the Powerwall / solar / grid?": `get_energy_live_status` (one billable call, cached 60 s). Power is in W; say kW in replies. Wall Connector state and power are in its `wall_connectors` list.
 - Settings (backup reserve, mode, storm watch): `get_energy_site_info`.
 - "How much solar did I make / grid did I use today / this month?": `get_energy_history` with dates in the user's time zone (pass `time_zone`); keep ranges within the limits; totals are Wh. Backup (outage) events: `kind=backup`.
+- "Where can I charge near the car?": `get_nearby_charging_sites` (location tool, car must already be online, coarse positions by default; never wake the car for it). "What did my Supercharger sessions cost?": `get_charging_history` (public / Supercharger sessions; needs the `vehicle_charging_cmds` scope, `missing_charging_scope` means the operator must re-run the auth helper with `--commands`). "Get the invoice": `get_charging_invoice` with `invoices[].contentId` (size and hash by default; the PDF only if the user asks, it is a billing document).
 - "How much did the Wall Connector charge this week?": `get_wall_connector_charge_history` (up to 31 days; session count and total kWh; `include_sessions=true` only if the user wants the list).
+- "How long would the Powerwall last in an outage?": `get_backup_time_remaining` (42 hours means no load: say "more than 24 hours"). "What rate plan is it on?": `get_tariff_rate` (read-only; `configured=false` is normal for Tesla Electric; `no_gateway` means no Powerwall Gateway).
 - No site id: the tools use `TESLA_DEFAULT_ENERGY_SITE_ID` or the only site; with several, call `list_energy_sites` and ask.
 - `missing_energy_scope` or no sites listed: the token lacks `energy_device_data`; the operator re-runs the auth helper with `--energy` and signs in once.
 - Never poll energy tools on a schedule; a local gateway integration is the better source for continuous data.

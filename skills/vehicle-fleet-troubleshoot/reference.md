@@ -12,7 +12,10 @@
 | local | `bad_history_args` / `bad_site_id` | no | invalid or too-long energy history range, or a non-numeric site id | fix the arguments |
 | local | `site_ambiguous` / `no_energy_sites` | no | several sites, or none visible | pass `energy_site_id`; check the energy scope |
 | local | `proxy_not_configured` | no | no `TESLA_COMMAND_PROXY_URL` (alias `TESLA_FLEET_PROXY_URL`) | configure proxy |
-| 403 | `missing_location_scope` | yes | token lacks `vehicle_location` (get_location) | re-run `auth-helper.mjs url` (default scopes include it); or opt out with `TESLA_FLEET_ENABLE_LOCATION=0` |
+| 403 | `missing_charging_scope` | yes | token lacks `vehicle_charging_cmds` (get_charging_history, get_charging_invoice) | re-run `auth-helper.mjs url --commands` (a command scope; commands stay hidden while read-only) |
+| 404 / 412 | `nearby_sites_unavailable` / `nearby_sites_unsupported` / `no_charging_history` / `charging_history_unsupported` / `invoice_not_found` / `invoice_unsupported` | yes | Tesla has no data, or the account / car does not support it | do not retry in a loop; check dates, vin and the invoice id |
+| 400 / 408 | `no_gateway` / `site_offline` | yes | tariff_rate on a site without a Powerwall Gateway / energy site offline | nothing to fix on this side |
+| 403 | `missing_location_scope` | yes | token lacks `vehicle_location` (get_location, get_nearby_charging_sites) | re-run `auth-helper.mjs url` (default scopes include it); or opt out with `TESLA_FLEET_ENABLE_LOCATION=0` |
 | local | `proxy_unreachable` | no | proxy refused the connection or the host did not resolve; not sent | start or fix the proxy |
 | local | `fleet_api_unreachable` / `fleet_api_tls_error` | no | energy command could not connect / TLS to the Fleet API failed; not sent | check network, system clock, `TESLA_FLEET_BASE_URL`, TLS-intercepting proxies |
 | local | `proxy_tls_error` | no | proxy certificate not trusted / hostname mismatch; not sent | check `TESLA_COMMAND_PROXY_CA_CERT` (alias `TESLA_FLEET_PROXY_CA_FILE`) and the cert SAN |

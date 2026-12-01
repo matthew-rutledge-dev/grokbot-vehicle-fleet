@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { COMMANDS, OPT_IN_COMMANDS, OPT_IN_EXPERIMENTAL_COMMANDS, READ_TOOLS, VALET_COMMANDS } from "./helpers.js";
+import { COMMANDS, LOCATION_TOOLS, OPT_IN_COMMANDS, OPT_IN_EXPERIMENTAL_COMMANDS, READ_TOOLS, VALET_COMMANDS } from "./helpers.js";
 import { ALL_TOOL_DEFS, COMMAND_TOOL_NAMES, listTools } from "../src/tools.js";
 
 
@@ -11,7 +11,7 @@ test("read-only mode lists only read tools", () => {
 
 test("commands appear only when read-only is off; location only when enabled", () => {
   const names = listTools({ readOnly: false, locationEnabled: true }).map((t) => t.name).sort();
-  assert.deepEqual(names, [...READ_TOOLS, ...COMMANDS, "get_location"].sort());
+  assert.deepEqual(names, [...READ_TOOLS, ...COMMANDS, ...LOCATION_TOOLS].sort());
   assert.deepEqual([...COMMAND_TOOL_NAMES].sort(), [...COMMANDS, ...OPT_IN_COMMANDS].sort());
 });
 

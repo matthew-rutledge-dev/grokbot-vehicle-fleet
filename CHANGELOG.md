@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.9.0
+
+Home Assistant location pack, and five new read-only MCP tools. No command tools, no wakes, no new Home Assistant API calls.
+
+Home Assistant (only while the Read location option is on; unavailable when Tesla does not send the field, and route and gear values are unavailable while the car is not online, so a sleeping car never shows an old trip):
+- New `device_tracker.<car>_destination` from the active route's coordinates, with `destination`, `miles_to_arrival` and `minutes_to_arrival` attributes. Its state becomes the zone name when the destination is inside a zone.
+- New sensors: `Destination`, `Traffic delay` (min), `Battery on arrival` (%), `Gear` (parked / drive / reverse / neutral) and `Heading` (degrees, with a `compass` attribute).
+- The location tracker now has `heading`, `speed` and `gps_as_of` attributes.
+- Everything comes from the `drive_state` data the existing poll already reads. With location off none of these entities exist and the coordinator drops the route, heading, gear and GPS-time fields.
+
+MCP server (tool counts: 31 read-only, 72 with commands on, 76 with both opt-ins; two fewer each with location off):
+- `get_nearby_charging_sites` (`GET nearby_charging_sites`): a location tool, so it is hidden and refused when `TESLA_FLEET_ENABLE_LOCATION` is off. The car must already be online (it never wakes it), the token needs `vehicle_location`, and site coordinates are coarse unless `precision=precise`.
+- `get_charging_history` (`GET dx/charging/history`) and `get_charging_invoice` (`GET dx/charging/invoice/{id}`): public and Supercharger sessions, fees and invoice references; invoice size and hash by default, the PDF as base64 only on request and only up to 600 KB. Account-level cloud reads that never touch the car. They need the `vehicle_charging_cmds` scope (auth helper `url --commands`; commands stay hidden while read-only). Business-fleet `charging_sessions` is not included.
+- `get_backup_time_remaining` and `get_tariff_rate` (`GET backup_time_remaining`, `GET tariff_rate`): Powerwall backup hours (42 = no load) and the utility rate plan. Read-only; `time_of_use_settings` is not touched.
+- 404, 412, 400 and 408 answers from these endpoints come back with specific codes (for example `nearby_sites_unavailable`, `no_charging_history`, `invoice_not_found`, `site_offline`, `no_gateway`) instead of a generic error; a missing scope gives `missing_location_scope`, `missing_charging_scope` or `missing_energy_scope` with the fix.
+- The HTTP layer can download binary bodies (used only for invoices, capped at 2 MB).
+
 ## 0.8.10
 
 Follow-up fixes for Wall Connector session energy in the Home Assistant integration. The MCP server is unchanged apart from the version number (tool counts unchanged: 26 read-only, 67 with commands on, 71 with both opt-ins).
