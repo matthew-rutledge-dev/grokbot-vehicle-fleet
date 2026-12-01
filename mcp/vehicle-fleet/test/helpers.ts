@@ -46,7 +46,17 @@ export const PROXY = "https://proxy.example.com";
 export const SEED = "seed-refresh-token-EXAMPLE-0001";
 
 export type Call = { method: string; url: string; body?: string; headers: Record<string, string>; dispatcher?: unknown };
-export type Reply = { status: number; body?: unknown; headers?: Record<string, string>; /** Raw bytes (a PDF); sent through arrayBuffer(). */ bytes?: Uint8Array };
+export type Reply = {
+  status: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+  /** Raw bytes (a PDF); exposed as arrayBuffer() and as a ReadableStream body. */
+  bytes?: Uint8Array;
+  /** Optional body stream. When set, used instead of wrapping `bytes` (for size-cap tests). */
+  stream?: ReadableStream<Uint8Array>;
+  /** Called when the body stream is cancelled (size cap). */
+  onCancel?: () => void;
+};
 export type Route = (call: Call, n: number) => Reply | Promise<Reply>;
 
 export function fakeFetch(routes: Record<string, Route>) {
@@ -70,14 +80,36 @@ export function fakeFetch(routes: Record<string, Route>) {
     const r = await route(call, n);
     const text = r.body === undefined ? "" : typeof r.body === "string" ? r.body : JSON.stringify(r.body);
     const bytes = r.bytes;
+    const stream = r.stream ?? (bytes ? bytesStream(bytes, r.onCancel) : undefined);
     return {
       status: r.status,
       headers: new Headers(r.headers ?? {}),
       text: async () => text,
       arrayBuffer: bytes ? async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer : undefined,
+      body: stream,
     };
   };
   return { impl, calls };
+}
+
+
+/** Chunked ReadableStream over a Uint8Array; onCancel runs if the reader is cancelled. */
+export function bytesStream(bytes: Uint8Array, onCancel?: () => void, chunkSize = 1024): ReadableStream<Uint8Array> {
+  let offset = 0;
+  return new ReadableStream({
+    pull(controller) {
+      if (offset >= bytes.byteLength) {
+        controller.close();
+        return;
+      }
+      const end = Math.min(offset + chunkSize, bytes.byteLength);
+      controller.enqueue(bytes.subarray(offset, end));
+      offset = end;
+    },
+    cancel() {
+      onCancel?.();
+    },
+  });
 }
 
 export function tmpDir(): string {

@@ -47,6 +47,17 @@ git clone https://github.com/matthew-rutledge-dev/grokbot-vehicle-fleet ~/.curso
 ~/.cursor/plugins/local/grokbot-vehicle-fleet/scripts/bootstrap-mcp.sh
 ```
 
+### Install from the self-hosted marketplace
+
+Until the official Grok Build marketplace listing is available, you can install this plugin from the unofficial self-hosted marketplace:
+
+```bash
+grok plugin marketplace add matthew-rutledge-dev/grokbot-plugins
+grok plugin install grokbot-vehicle-fleet --trust
+```
+
+The pinned version in that marketplace can lag behind the latest release in this repository. For a local checkout of the latest code, use the clone-and-bootstrap steps above.
+
 Then set the plugin variables below and reload MCP servers. Hosts start `node <plugin-root>/mcp/vehicle-fleet/dist/index.js` (absolute path; no `cwd` dependency).
 
 ## Before you start (your own accounts)

@@ -287,7 +287,7 @@ test("get_charging_invoice: non-PDF answer is not passed through", async () => {
 test("get_charging_invoice: bad id or flag is refused before any call; 403, 404, 412 map to clear codes", async () => {
   const { ctx, calls } = setup(env());
   const c = await connect(ctx);
-  for (const args of [{}, { id: "" }, { id: "../vehicles" }, { id: "a/b" }, { id: "a?b=1" }, { id: "x".repeat(129) }, { id: 5 }, { id: "ok-1", include_pdf: "yes" }]) {
+  for (const args of [{}, { id: "" }, { id: "." }, { id: ".." }, { id: "---" }, { id: "..." }, { id: "../vehicles" }, { id: "a/b" }, { id: "a?b=1" }, { id: "x".repeat(129) }, { id: 5 }, { id: "ok-1", include_pdf: "yes" }]) {
     const b = body(await c.callTool({ name: "get_charging_invoice", arguments: args }));
     assert.equal(b.code, "invalid_arguments", JSON.stringify(args));
   }
