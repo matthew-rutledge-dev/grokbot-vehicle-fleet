@@ -10,7 +10,7 @@ import { TtlCache } from "./cache.js";
 import { REGION_BASE_URLS, type Config } from "./config.js";
 import { DeadlineExceeded, FleetApiError, LocalRefusal } from "./errors.js";
 import { SignedCommandError } from "./signed/crypto.js";
-import { HTTP_DEFAULT_TIMEOUT_MS, unwrap, type Http } from "./http.js";
+import { HTTP_DEFAULT_TIMEOUT_MS, unwrap, type BinaryBody, type Http } from "./http.js";
 import { NhtsaLimiter, type RateLimiter } from "./ratelimit.js";
 import type { UsageCategory } from "./usage.js";
 
@@ -53,6 +53,14 @@ export const WARRANTY_TTL_MS = 6 * 60 * 60_000;
 export const RECALLS_TTL_MS = 6 * 60 * 60_000;
 /** Public NHTSA recalls API (no token, no VIN: queried by make / model / model year). */
 export const NHTSA_BASE_URL = "https://api.nhtsa.gov";
+/** Nearby charging sites are location data: kept briefly. */
+export const NEARBY_SITES_TTL_MS = 60_000;
+/** Public charging history changes only after a session ends. */
+export const CHARGING_HISTORY_TTL_MS = 5 * 60_000;
+/** A charging invoice PDF is a page or two; anything bigger is not downloaded into memory. */
+export const INVOICE_MAX_BYTES = 2 * 1024 * 1024;
+export const BACKUP_TIME_TTL_MS = 60_000;
+export const TARIFF_TTL_MS = 60 * 60_000;
 export const ENERGY_LIVE_TTL_MS = 60_000;
 export const ENERGY_INFO_TTL_MS = 10 * 60_000;
 export const ENERGY_HISTORY_TTL_MS = 5 * 60_000;
@@ -321,6 +329,53 @@ export class FleetClient {
     return this.vehicleGet(`warranty:${vin}`, WARRANTY_TTL_MS, vin, `/api/1/dx/warranty/details?vin=${encodeURIComponent(vin)}`, deadline);
   }
 
+  /** GET /api/1/vehicles/{vin}/nearby_charging_sites (cached 60 s). Query is already validated. */
+  nearbyChargingSites(vin: string, query: Record<string, string>, deadline?: number) {
+    const q = new URLSearchParams(query).toString();
+    return this.vehicleGet(`nearby:${vin}:${q}`, NEARBY_SITES_TTL_MS, vin,
+      `/api/1/vehicles/${encodeURIComponent(vin)}/nearby_charging_sites${q ? `?${q}` : ""}`, deadline);
+  }
+
+  /**
+   * GET /api/1/dx/charging/history (public / Supercharger sessions; cached 5 min). Account-level
+   * endpoint (no car needs to be online); the optional vin and paging are already validated.
+   * Counted as one data call against the account.
+   */
+  async chargingHistory(query: Record<string, string>, deadline?: number): Promise<{ data: unknown; ageSec: number }> {
+    const q = new URLSearchParams(query).toString();
+    const key = `charging_history:${q}`;
+    const hit = this.cache.get<unknown>(key, CHARGING_HISTORY_TTL_MS);
+    if (hit) return { data: hit.value, ageSec: hit.ageSec };
+    this.limiter.take("data", "account:charging");
+    const base = await this.resolveBaseUrl(deadline);
+    const res = await this.call("data", "GET", `${base}/api/1/dx/charging/history${q ? `?${q}` : ""}`, undefined, undefined, undefined, deadline);
+    const data = unwrap<unknown>(res.body) ?? {};
+    this.cache.set(key, data);
+    return { data, ageSec: 0 };
+  }
+
+  /**
+   * GET /api/1/dx/charging/invoice/{id}: a PDF. Returns the bytes only up to INVOICE_MAX_BYTES (bytes
+   * is null above that). Not cached: an invoice is a billing document.
+   */
+  async chargingInvoice(id: string, deadline?: number): Promise<BinaryBody> {
+    this.limiter.take("data", "account:charging");
+    const base = await this.resolveBaseUrl(deadline);
+    const token = await this.tokens.getAccessToken({ timeoutMs: this.capTimeout(deadline, HTTP_DEFAULT_TIMEOUT_MS) });
+    const url = `${base}/api/1/dx/charging/invoice/${encodeURIComponent(id)}`;
+    const send = (t: string) => this.http.request({ method: "GET", url, token: t, binary: { maxBytes: INVOICE_MAX_BYTES }, timeoutMs: this.capTimeout(deadline, 30_000) }, "data");
+    try {
+      return (await send(token)).body as BinaryBody;
+    } catch (e) {
+      if (e instanceof FleetApiError && e.info.status === 401 && e.info.code === "unauthorized") {
+        this.tokens.invalidate();
+        const fresh = await this.tokens.getAccessToken({ timeoutMs: this.capTimeout(deadline, HTTP_DEFAULT_TIMEOUT_MS) });
+        return (await send(fresh)).body as BinaryBody;
+      }
+      throw e;
+    }
+  }
+
   /**
    * NHTSA recalls for a make / model / model year (cached 6 h). Public API: no token is sent, the
    * VIN is not sent, and the call is not Fleet API usage. Fleet API has no recalls endpoint.
@@ -404,6 +459,16 @@ export class FleetClient {
       this.cache.delete(`energy_info:${siteId}`);
       this.cache.delete(`energy_live:${siteId}`);
     }
+  }
+
+  /** GET /energy_sites/{id}/backup_time_remaining (cached 60 s). 408 = site offline. */
+  energyBackupTimeRemaining(siteId: string, deadline?: number) {
+    return this.energyGet(`energy_backup_time:${siteId}`, BACKUP_TIME_TTL_MS, siteId, "backup_time_remaining", undefined, deadline);
+  }
+
+  /** GET /energy_sites/{id}/tariff_rate (cached 1 h). Tesla Electric sites answer an empty 200; no gateway = 400. */
+  energyTariffRate(siteId: string, deadline?: number) {
+    return this.energyGet(`energy_tariff:${siteId}`, TARIFF_TTL_MS, siteId, "tariff_rate", undefined, deadline);
   }
 
   /** GET /energy_sites/{id}/live_status (cached 60 s). Includes wall_connectors when present. */

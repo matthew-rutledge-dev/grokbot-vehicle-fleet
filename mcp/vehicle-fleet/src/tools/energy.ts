@@ -5,6 +5,7 @@
 import { FleetApiError, LocalRefusal } from "../errors.js";
 import type { ToolArgs, ToolContext } from "../context.js";
 import { pick } from "./extract.js";
+import { rewrite } from "./rewrite.js";
 import type { ToolDef } from "./types.js";
 
 export const ENERGY_SCOPE = "energy_device_data";
@@ -131,6 +132,7 @@ export function buildHistoryQuery(args: ToolArgs, now: Date = new Date()): Histo
   };
 }
 
+const TARIFF_MAX_CHARS = 12_000;
 const SERIES_CAP = 400;
 const SESSIONS_CAP = 100;
 
@@ -333,6 +335,75 @@ export const ENERGY_TOOLS: ToolDef[] = [
         sessionFields: [...new Set(sessions.flatMap((e) => Object.keys(e)))].slice(0, 30),
         list: args.include_sessions === true ? sessions.slice(0, SESSIONS_CAP) : undefined,
         listTruncated: args.include_sessions === true && sessions.length > SESSIONS_CAP ? true : undefined,
+      };
+    }),
+  },
+  {
+    kind: "read",
+    tool: {
+      name: "get_backup_time_remaining",
+      description: `How long the home could run on the Powerwall if the grid went down (GET backup_time_remaining; the estimate uses remaining energy and recent home load). A value of 42 hours means there is no load: the Tesla app shows that as more than 24 hours. Answers 408 when the site is offline. Energy-site read: no car is contacted. One billable data call (cached 60 s). Needs ${ENERGY_SCOPE}.`,
+      inputSchema: { type: "object", properties: { ...SITE_PROP } },
+    },
+    handler: siteHandler(async (siteId, _args, ctx) => {
+      let res: { data: Record<string, unknown>; ageSec: number };
+      try {
+        res = await ctx.fleet.energyBackupTimeRemaining(siteId);
+      } catch (e) {
+        rewrite(e, {
+          408: { code: "site_offline", message: "Tesla says the energy site is offline (408), so there is no backup estimate.", hint: "Try again later; nothing was changed." },
+        });
+      }
+      const raw: unknown = res.data;
+      const d = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      const numeric = Object.entries(d).filter(([, v]) => typeof v === "number" && Number.isFinite(v)) as Array<[string, number]>;
+      const hours = typeof raw === "number" ? raw
+        : typeof d.time_remaining_hours === "number" ? d.time_remaining_hours
+        : numeric[0]?.[1];
+      return {
+        ok: true,
+        energy_site_id: siteId,
+        servedFromMemorySec: res.ageSec,
+        hoursRemaining: hours === undefined ? undefined : Math.round(hours * 10) / 10,
+        noLoad: hours === undefined ? undefined : hours === 42,
+        summary: hours === undefined ? "Tesla returned no estimate." : hours === 42 ? "No home load right now: more than 24 hours (Tesla reports 42)." : `About ${Math.round(hours * 10) / 10} hours on battery at the recent load.`,
+        fields: Object.fromEntries(numeric.slice(0, 10)),
+      };
+    }),
+  },
+  {
+    kind: "read",
+    tool: {
+      name: "get_tariff_rate",
+      description: `The utility rate plan the site is set up with (GET tariff_rate: utility, plan name, currency, time-of-use periods, buy and sell prices). Read-only: this never changes time_of_use_settings. Tesla Electric sites answer an empty 200 (reported as configured=false); a site without a Powerwall Gateway answers 400. Large plans are cut at ${TARIFF_MAX_CHARS} characters. Energy-site read: no car is contacted. One billable data call (cached 1 h). Needs ${ENERGY_SCOPE}.`,
+      inputSchema: { type: "object", properties: { ...SITE_PROP } },
+    },
+    handler: siteHandler(async (siteId, _args, ctx) => {
+      let res: { data: Record<string, unknown>; ageSec: number };
+      try {
+        res = await ctx.fleet.energyTariffRate(siteId);
+      } catch (e) {
+        rewrite(e, {
+          400: { code: "no_gateway", message: "Tesla rejected the tariff request (400): usually a site without a Powerwall Gateway.", hint: "Nothing was changed. Use get_energy_site_info to see what this site has." },
+          408: { code: "site_offline", message: "Tesla says the energy site is offline (408).", hint: "Try again later; nothing was changed." },
+        });
+      }
+      const d = res.data && typeof res.data === "object" && !Array.isArray(res.data) ? res.data : {};
+      if (Object.keys(d).length === 0) {
+        return { ok: true, energy_site_id: siteId, servedFromMemorySec: res.ageSec, configured: false, note: "Tesla returned an empty plan (normal for Tesla Electric sites)." };
+      }
+      const clean = dropLocation(d);
+      const text = JSON.stringify(clean);
+      const truncated = text.length > TARIFF_MAX_CHARS;
+      return {
+        ok: true,
+        energy_site_id: siteId,
+        servedFromMemorySec: res.ageSec,
+        configured: true,
+        keys: Object.keys(clean).slice(0, 30),
+        tariff: truncated ? undefined : clean,
+        preview: truncated ? text.slice(0, TARIFF_MAX_CHARS) : undefined,
+        truncated: truncated || undefined,
       };
     }),
   },

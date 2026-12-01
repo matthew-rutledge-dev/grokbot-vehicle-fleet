@@ -1,7 +1,7 @@
 /**
  * Tool registry for the single vehicle-fleet MCP server.
  * - read tools: always listed
- * - location tools: listed unless TESLA_FLEET_ENABLE_LOCATION is off (default on)
+ * - location tools (get_location, get_nearby_charging_sites): listed unless TESLA_FLEET_ENABLE_LOCATION is off (default on)
  * - command tools: listed only when read-only is explicitly off (fail closed)
  * - NHTSA tools (get_recalls): listed unless TESLA_FLEET_DISABLE_NHTSA is on
  * - opt-in command tools: valet (TESLA_FLEET_ENABLE_VALET) and experimental signed extras
@@ -9,6 +9,7 @@
  * Hidden tools are also refused at call time.
  */
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { CHARGING_TOOLS } from "./tools/charging.js";
 import { VEHICLE_COMMAND_TOOLS } from "./tools/commands.js";
 import { ENERGY_COMMAND_TOOLS } from "./tools/energy-commands.js";
 import { ENERGY_TOOLS } from "./tools/energy.js";
@@ -20,11 +21,11 @@ import { VALET_TOOLS } from "./tools/valet.js";
 import type { ToolDef } from "./tools/types.js";
 
 export const COMMAND_TOOLS: ToolDef[] = [...VEHICLE_COMMAND_TOOLS, ...VALET_TOOLS, ...ENERGY_COMMAND_TOOLS, PLAY_VIDEO, ...EXPERIMENTAL_SIGNED_TOOLS];
-export const ALL_TOOL_DEFS: ToolDef[] = [...READ_TOOLS, ...OWNERSHIP_TOOLS, ...ENERGY_TOOLS, ...COMMAND_TOOLS];
+export const ALL_TOOL_DEFS: ToolDef[] = [...READ_TOOLS, ...OWNERSHIP_TOOLS, ...CHARGING_TOOLS, ...ENERGY_TOOLS, ...COMMAND_TOOLS];
 
 export const COMMAND_TOOL_NAMES: ReadonlySet<string> = new Set(COMMAND_TOOLS.map((t) => t.tool.name));
 export const LOCATION_TOOL_NAMES: ReadonlySet<string> = new Set(
-  READ_TOOLS.filter((t) => t.kind === "location").map((t) => t.tool.name),
+  [...READ_TOOLS, ...CHARGING_TOOLS].filter((t) => t.kind === "location").map((t) => t.tool.name),
 );
 
 export type ToolMode = {

@@ -1,4 +1,4 @@
-# Home Assistant integration: `vehicle_fleet` (0.8.10)
+# Home Assistant integration: `vehicle_fleet` (0.9.0)
 
 A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Display name: **Vehicle Fleet**. Works with Tesla vehicles through the official Fleet API, using your own developer application. It is a separate Python package and shares no runtime code with the Node MCP server in `mcp/vehicle-fleet/`; the two share only the version number.
 
@@ -90,7 +90,7 @@ Entities (device **Fleet API usage**, entity ids such as `sensor.fleet_api_usage
 | Option | Default | Notes |
 |---|---|---|
 | Poll interval (minutes) | 15 | Minimum 5. |
-| Read location | on | Adds `device_tracker.<car>_location`. Turn off to drop `location_data` from reads and remove the tracker. The car shows a location-sharing indicator when location is read. |
+| Read location | on | Adds `device_tracker.<car>_location` and the route and heading entities below. Turn off to drop `location_data` and the route fields from reads and remove all of them. The car shows a location-sharing indicator when location is read. |
 | Enable commands | **off** | Read-only until you turn this on. While off, no lock, climate, number, select, switch or button entities exist, and the API client refuses commands (fails closed). If the stored proxy URL is missing or no longer valid at startup, the integration stays read-only and logs a warning. |
 | Command proxy URL | empty | Base URL of your `tesla-http-proxy`, for example `https://proxy.example.com`. https only; plain http only on localhost. Required to enable commands. |
 | Command proxy CA certificate path | empty | Optional CA file for a proxy with a private certificate. |
@@ -105,7 +105,12 @@ Device name = the car's display name (the full VIN is not shown on the device pa
 - Binary sensors: status (connectivity), charge cable, Sentry mode, dashcam, user present, four doors, charge port door, frunk, trunk, four windows.
 - Update: software version (read-only; no install action).
 - API usage report on its own **Fleet API usage** device: calls and estimated cost per day and month (see above).
-- Device tracker: location (unless turned off). Distance and time to arrival still work when location is off; they come from `drive_state`, not coordinates.
+- Device tracker: location (unless turned off). It carries `heading`, `speed` (mph) and `gps_as_of` (time of the GPS fix) as attributes when Tesla sends them. Distance and time to arrival still work when location is off; they come from `drive_state`, not coordinates.
+- Location pack (0.9.0, only while Read location is on, from the `drive_state` data the poll already reads, so no extra API calls and no wakes):
+  - `device_tracker.<car>_destination`: where the active navigation route ends (latitude and longitude from the route; attributes `destination`, `miles_to_arrival`, `minutes_to_arrival`). Its state becomes the zone name when the destination is inside a zone. Unavailable when there is no route, when Tesla sends only half a coordinate, or when the car is not online.
+  - Sensors `Destination` (text), `Traffic delay` (minutes) and `Battery on arrival` (%), unavailable without a route or when the car is not online.
+  - Sensor `Gear` (parked, drive, reverse, neutral; null from Tesla means parked) and sensor `Heading` (degrees, with a `compass` attribute such as `NE`). `Gear` is unavailable when the car is not online; `Heading` keeps its last value.
+  - A sleeping car keeps its last values for everything else, but never shows an old route or a gear: those go unavailable until the next online read.
 - Wall Connector (one device per charger, from energy-site `live_status`, when the account has an energy site and the token has `energy_device_data`): connected vehicle last 6 of the VIN (unknown when unplugged; full VIN in a `vin` attribute), status (`unplugged`, `plugged_not_charging`, `charging`; raw code in an attribute), power and fault state, plus last session vehicle (last 6 as the state, kept after unplug; full VIN in a `vin` attribute), session energy (kWh, `total_increasing`, resets at plug-in) and last session energy (full VIN in a `vin` attribute). Session energy is the trapezoid of `wall_connector_power` between polls, or a session energy field from `live_status` when one is present. A `vehicle_fleet_wall_connector_session` event is fired on plug-in, unplug or VIN change (`din`, `vin`, `vin_last6`, `previous_vin`, timestamps). The unplug event also includes `energy_kwh`, `started`, `ended` and `vin` (the car that left), so you can build per-VIN totals and a per-car charging chart in Home Assistant. There is no documented separate car SID; the VIN is the unique car identifier when Tesla reports it. If a `sid` / `vehicle_id` / `session_id` field is present, it is passed through as an attribute. A local Wall Connector integration, where you have one, is still the cheaper source for current and voltage, and for a lifetime energy meter; this path identifies which car charged and estimates session energy from Fleet `live_status`.
 
 **Only with commands enabled** (each checks the car is already online first and refuses otherwise; nothing wakes the car):
