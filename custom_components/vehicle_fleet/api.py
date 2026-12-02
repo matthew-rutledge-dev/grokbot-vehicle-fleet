@@ -238,6 +238,34 @@ class FleetClient:
         )
         return res if isinstance(res, dict) else {}
 
+    async def vehicle_data_cached(self, vin: str) -> dict[str, Any]:
+        """GET vehicle_data_cached: Tesla's last known copy (billed as data).
+
+        Never wakes the car and works while it sleeps or is offline. Holds a subset
+        of charge_state, climate_state, gui_settings and vehicle_state; never
+        drive_state or location. 404 = no cached data yet, 412 = not supported
+        (both arrive as ``FleetError`` with that status).
+        """
+        res = await self._request(
+            "GET",
+            f"{self.base_url}/api/1/vehicles/{quote(vin)}/vehicle_data_cached",
+            CATEGORY_DATA,
+        )
+        return res if isinstance(res, dict) else {}
+
+    async def charger_live_status(self, site_id: str) -> dict[str, Any]:
+        """GET /api/1/energy_sites/{id}/charger_live_status (billed as data).
+
+        Live charging state and power for the site's Wall Connectors and Wall
+        Boxes. Never touches a car. ``site_id`` must already be validated digits.
+        """
+        res = await self._request(
+            "GET",
+            f"{self.base_url}/api/1/energy_sites/{quote(site_id)}/charger_live_status",
+            CATEGORY_DATA,
+        )
+        return res if isinstance(res, dict) else {}
+
     # Writes (user-pressed entities only) ------------------------------------
 
     def _require_commands(self) -> None:

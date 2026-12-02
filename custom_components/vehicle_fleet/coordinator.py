@@ -8,7 +8,10 @@ Each poll:
    connectivity state.
 2. Only if the state is ``online``: one ``vehicle_data`` read.
 3. Otherwise keep the last values (also persisted across restarts) and only
-   update the state.
+   update the state. With the cached-data option on (the default), Tesla's last
+   known copy (``vehicle_data_cached``, which never wakes the car) is read once
+   after the car stops being online, then at most every few hours. Cached data
+   has no location, so the last location values stay as they were.
 """
 
 from __future__ import annotations
@@ -31,6 +34,8 @@ from .api import (
     FleetVehicleOffline,
 )
 from .const import (
+    CACHED_MIN_GAP,
+    CACHED_REFRESH_INTERVAL,
     DOMAIN,
     ENDPOINTS,
     LOCATION_ENDPOINT,
@@ -42,6 +47,23 @@ from .const import (
 
 KEY_STATE = "state"
 KEY_DATA_UPDATED = "data_updated"
+# When the values shown were measured: the live read time, or Tesla's own
+# timestamp on a cached copy.
+KEY_DATA_AS_OF = "data_as_of"
+# "live" (this poll), "tesla_cache" (vehicle_data_cached) or "stored" (earlier
+# values kept across a restart or a sleep).
+KEY_DATA_SOURCE = "data_source"
+# True while the car is not online, so the values shown are last known ones.
+KEY_IS_CACHED = "is_cached"
+KEY_CACHED_FETCHED = "cached_fetched_at"
+
+SOURCE_LIVE = "live"
+SOURCE_CACHE = "tesla_cache"
+SOURCE_STORED = "stored"
+
+# The only blocks vehicle_data_cached is documented to hold. Anything else
+# (drive_state, location, media) is never taken from a cached answer.
+CACHED_BLOCKS = ("charge_state", "climate_state", "gui_settings", "vehicle_state")
 
 
 def flatten(data: dict[str, Any], parent: str | None = None) -> dict[str, Any]:
@@ -71,6 +93,7 @@ class VehicleFleetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         *,
         interval: timedelta,
         location: bool,
+        cached_data: bool = True,
     ) -> None:
         """Initialize from the vehicle list entry (no extra call)."""
         super().__init__(
@@ -83,6 +106,10 @@ class VehicleFleetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.client = client
         self.vin = vin
         self.location = location
+        self.cached_data = cached_data
+        # Latched on a 412 (this car does not support cached data).
+        self._cached_unsupported = False
+        self.cached_data_calls = 0
         self.base_interval = interval
         self.endpoints = [*ENDPOINTS, *([LOCATION_ENDPOINT] if location else [])]
         self.vehicle_data_calls = 0
@@ -98,7 +125,7 @@ class VehicleFleetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             values = dict(stored)
             if not self.location:
                 values = {k: v for k, v in values.items() if not _is_location_key(k)}
-            self.data = {**values, KEY_STATE: self.data.get(KEY_STATE)}
+            self.data = _derive({**values, KEY_STATE: self.data.get(KEY_STATE)})
 
     async def _async_update_data(self) -> dict[str, Any]:
         self.update_interval = self.base_interval
@@ -108,17 +135,19 @@ class VehicleFleetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             state = summary.get("state")
             data[KEY_STATE] = state
             if state != STATE_ONLINE:
-                return data
+                await self._async_cached(data)
+                return _derive(data)
             fresh = await self.client.vehicle_data(self.vin, self.endpoints)
             self.vehicle_data_calls += 1
         except FleetVehicleOffline:
             data[KEY_STATE] = STATE_ASLEEP
-            return data
+            await self._async_cached(data)
+            return _derive(data)
         except FleetRateLimited as err:
             if err.retry_after:
                 self.update_interval = timedelta(seconds=max(err.retry_after, 60))
             LOGGER.warning("Fleet API rate limited; keeping last values")
-            return data
+            return _derive(data)
         except FleetAuthError as err:
             raise ConfigEntryAuthFailed("token rejected") from err
         except FleetError as err:
@@ -128,14 +157,93 @@ class VehicleFleetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self.location:
             values = {k: v for k, v in values.items() if not _is_location_key(k)}
         values[KEY_STATE] = values.get(KEY_STATE) or STATE_ONLINE
-        values[KEY_DATA_UPDATED] = dt_util.utcnow().isoformat()
+        now = dt_util.utcnow().isoformat()
+        values[KEY_DATA_UPDATED] = now
+        values[KEY_DATA_AS_OF] = now
+        values[KEY_DATA_SOURCE] = SOURCE_LIVE
+        if data.get(KEY_CACHED_FETCHED):
+            values[KEY_CACHED_FETCHED] = data[KEY_CACHED_FETCHED]
         await self._store.async_save(values)
-        return values
+        return _derive(values)
+
+    def _cached_due(self, data: dict[str, Any], now: datetime) -> bool:
+        """True when a vehicle_data_cached read is due (never while online).
+
+        Due once when nothing was ever fetched, once after a live read (the car
+        went away since), and every CACHED_REFRESH_INTERVAL while it stays away,
+        but never twice within CACHED_MIN_GAP.
+        """
+        if not self.cached_data or self._cached_unsupported:
+            return False
+        raw = data.get(KEY_CACHED_FETCHED)
+        fetched = dt_util.parse_datetime(raw) if isinstance(raw, str) else None
+        if fetched is None:
+            return True
+        gap = now - fetched
+        if gap < CACHED_MIN_GAP:
+            return False
+        if gap >= CACHED_REFRESH_INTERVAL:
+            return True
+        updated = self.data_updated
+        return updated is not None and updated > fetched
+
+    async def _async_cached(self, data: dict[str, Any]) -> None:
+        """Read Tesla's cached copy when due and fold it into ``data``.
+
+        Best effort: a failure here never fails the poll. Only called while the
+        car is not online. Never calls vehicle_data and never wakes the car.
+        """
+        now = dt_util.utcnow()
+        if not self._cached_due(data, now):
+            return
+        # Marked before the call, so a failing endpoint is not retried every poll,
+        # and saved after it, so a restart does not ask again.
+        data[KEY_CACHED_FETCHED] = now.isoformat()
+        await self._async_fetch_cached(data)
+        await self._store.async_save(_storable(data))
+
+    async def _async_fetch_cached(self, data: dict[str, Any]) -> None:
+        """One vehicle_data_cached request, merged into ``data`` when it is newer."""
+        try:
+            payload = await self.client.vehicle_data_cached(self.vin)
+        except FleetAuthError as err:
+            raise ConfigEntryAuthFailed("token rejected") from err
+        except FleetRateLimited:
+            LOGGER.debug("Cached vehicle data was rate limited; keeping last values")
+            return
+        except FleetError as err:
+            if err.status == 412:
+                self._cached_unsupported = True
+                LOGGER.info("This vehicle does not support cached data; not asking again")
+            elif err.status == 404:
+                LOGGER.debug("Tesla has no cached data for this vehicle yet")
+            else:
+                LOGGER.debug("Cached vehicle data could not be read: %s", err)
+            return
+        self.cached_data_calls += 1
+        as_of = _cached_as_of(payload)
+        if as_of is None:
+            LOGGER.debug("Cached vehicle data had no timestamp; ignoring it")
+            return
+        updated = self.data_updated
+        if updated is not None and as_of <= updated:
+            # What we already show was read live, at or after Tesla's copy.
+            return
+        blocks = {b: payload[b] for b in CACHED_BLOCKS if isinstance(payload.get(b), dict)}
+        data.update(flatten(blocks))
+        data[KEY_DATA_AS_OF] = as_of.isoformat()
+        data[KEY_DATA_SOURCE] = SOURCE_CACHE
 
     @property
     def data_updated(self) -> datetime | None:
         """When vehicle_data last succeeded."""
         raw = (self.data or {}).get(KEY_DATA_UPDATED)
+        return dt_util.parse_datetime(raw) if isinstance(raw, str) else None
+
+    @property
+    def data_as_of(self) -> datetime | None:
+        """When the values shown were measured (live read or Tesla's cached copy)."""
+        raw = (self.data or {}).get(KEY_DATA_AS_OF)
         return dt_util.parse_datetime(raw) if isinstance(raw, str) else None
 
     def set_value(self, key: str, value: Any) -> None:
@@ -165,3 +273,36 @@ def _is_location_key(key: str) -> bool:
     }:
         return True
     return key.startswith("drive_state_active_route_") and key not in _ARRIVAL_KEYS
+
+
+def _cached_as_of(payload: dict[str, Any]) -> datetime | None:
+    """The newest block timestamp (milliseconds since the epoch) in a cached answer."""
+    newest: float | None = None
+    for block in CACHED_BLOCKS:
+        part = payload.get(block)
+        ts = part.get("timestamp") if isinstance(part, dict) else None
+        if isinstance(ts, bool) or not isinstance(ts, int | float) or ts <= 0:
+            continue
+        if newest is None or ts > newest:
+            newest = float(ts)
+    if newest is None:
+        return None
+    try:
+        return datetime.fromtimestamp(newest / 1000, tz=dt_util.UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _derive(data: dict[str, Any]) -> dict[str, Any]:
+    """Set the fields that follow from the state: is_cached, source and as-of."""
+    data[KEY_IS_CACHED] = data.get(KEY_STATE) != STATE_ONLINE
+    if data[KEY_IS_CACHED] and data.get(KEY_DATA_SOURCE) == SOURCE_LIVE:
+        data[KEY_DATA_SOURCE] = SOURCE_STORED
+    if not data.get(KEY_DATA_AS_OF) and data.get(KEY_DATA_UPDATED):
+        data[KEY_DATA_AS_OF] = data[KEY_DATA_UPDATED]
+    return data
+
+
+def _storable(data: dict[str, Any]) -> dict[str, Any]:
+    """Values worth saving across a restart (not the derived flag)."""
+    return {k: v for k, v in data.items() if k != KEY_IS_CACHED}

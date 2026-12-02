@@ -47,20 +47,24 @@
     "step": {
       "init": {
         "title": "Vehicle Fleet options",
-        "description": "Polling never wakes the car: each poll first reads the vehicle state, and reads vehicle data (billed) only while the car is already online. Commands are off by default (read-only).",
+        "description": "Polling never wakes the car: each poll first reads the vehicle state, and reads vehicle data (billed) only while the car is already online. While it is away, Tesla's last known copy can be read now and then (also billed, never wakes it). Commands are off by default (read-only).",
         "data": {
           "scan_interval_minutes": "Poll interval (minutes)",
           "location": "Read location",
           "commands_enabled": "Enable commands",
           "proxy_url": "Command proxy URL",
-          "proxy_ca_cert": "Command proxy CA certificate path"
+          "proxy_ca_cert": "Command proxy CA certificate path",
+          "cached_data": "Show last known values while the car sleeps",
+          "charger_live_status": "Read Wall Connector live status"
         },
         "data_description": {
           "scan_interval_minutes": "Minimum 5. Each poll is one state read, plus one billed vehicle data read only when the car is online.",
           "location": "Adds a location tracker. The car shows a location-sharing indicator when location is read.",
           "commands_enabled": "Creates lock, climate, switch and button entities. Do not use them in automations.",
           "proxy_url": "Base URL of your tesla-http-proxy (https; plain http only on localhost). Required for commands.",
-          "proxy_ca_cert": "Optional path to a CA certificate file that signed the proxy's TLS certificate."
+          "proxy_ca_cert": "Optional path to a CA certificate file that signed the proxy's TLS certificate.",
+          "cached_data": "Reads Tesla's last known copy of the car data (no location) once after the car goes away, then about every 6 hours at most (4 requests a day at most). Each request is billed by Tesla. Never wakes the car.",
+          "charger_live_status": "While a Wall Connector is plugged in, charging or faulted, reads its live status on every energy poll (one billed data request per site); when all are idle, at most once an hour."
         }
       }
     },
@@ -244,6 +248,12 @@
       },
       "drive_state_heading": {
         "name": "Heading"
+      },
+      "data_as_of": {
+        "name": "Data as of"
+      },
+      "wall_connector_status": {
+        "name": "Charger status"
       }
     },
     "binary_sensor": {
@@ -294,6 +304,12 @@
       },
       "vehicle_state_is_user_present": {
         "name": "User present"
+      },
+      "is_cached": {
+        "name": "Showing cached values"
+      },
+      "wall_connector_fault": {
+        "name": "Fault"
       }
     },
     "device_tracker": {

@@ -482,6 +482,11 @@ export class FleetClient {
     return this.energyGet(`energy_backup_time:${siteId}`, BACKUP_TIME_TTL_MS, siteId, "backup_time_remaining", undefined, deadline);
   }
 
+  /** GET /energy_sites/{id}/charger_live_status (cached 60 s): live state and power of Wall Connectors and Wall Boxes. */
+  energyChargerLiveStatus(siteId: string, deadline?: number) {
+    return this.energyGet(`energy_charger_live:${siteId}`, ENERGY_LIVE_TTL_MS, siteId, "charger_live_status", undefined, deadline);
+  }
+
   /** GET /energy_sites/{id}/tariff_rate (cached 1 h). Tesla Electric sites answer an empty 200; no gateway = 400. */
   energyTariffRate(siteId: string, deadline?: number) {
     return this.energyGet(`energy_tariff:${siteId}`, TARIFF_TTL_MS, siteId, "tariff_rate", undefined, deadline);

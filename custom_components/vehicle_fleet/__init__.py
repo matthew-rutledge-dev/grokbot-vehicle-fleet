@@ -30,6 +30,8 @@ from .api import (
 )
 from .const import (
     CONF_BASE_URL,
+    CONF_CACHED_DATA,
+    CONF_CHARGER_LIVE_STATUS,
     CONF_COMMANDS_ENABLED,
     CONF_LOCATION,
     CONF_PROXY_CA_CERT,
@@ -173,6 +175,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
     ca_path = (raw_ca.strip() or None) if isinstance(raw_ca, str) else None
     location = opts.get(CONF_LOCATION, True) is not False
     minutes = parse_interval(opts.get(CONF_SCAN_INTERVAL_MIN))
+    # Both default on; only a real boolean False turns them off.
+    cached_data = opts.get(CONF_CACHED_DATA, True) is not False
+    charger_status = opts.get(CONF_CHARGER_LIVE_STATUS, True) is not False
 
     proxy_ssl = None
     if commands_enabled and ca_path:
@@ -229,6 +234,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
             product,
             interval=timedelta(minutes=minutes),
             location=location,
+            cached_data=cached_data,
         )
         await coordinator.async_restore()
         try:
@@ -243,7 +249,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
         )
         data.vehicles.append(VehicleRuntime(vin=vin, coordinator=coordinator, device=device))
 
-    await _async_setup_energy_sites(hass, entry, client, data, minutes)
+    await _async_setup_energy_sites(hass, entry, client, data, minutes, charger_status)
 
     entry.runtime_data = data
     await hass.config_entries.async_forward_entry_setups(
@@ -271,6 +277,7 @@ async def _async_setup_energy_sites(
     client,
     data: VehicleFleetData,
     minutes: int,
+    charger_status: bool = True,
 ) -> None:
     """Discover energy sites from /products and start live_status coordinators.
 
@@ -301,7 +308,13 @@ async def _async_setup_energy_sites(
         seen.add(site_id)
         name = product.get("site_name") if isinstance(product.get("site_name"), str) else None
         coordinator = EnergySiteCoordinator(
-            hass, entry, client, site_id, interval=interval, site_name=name
+            hass,
+            entry,
+            client,
+            site_id,
+            interval=interval,
+            site_name=name,
+            charger_status=charger_status,
         )
         await coordinator.async_restore()
         try:

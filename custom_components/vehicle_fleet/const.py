@@ -50,12 +50,25 @@ CONF_PROXY_URL: Final = "proxy_url"
 CONF_PROXY_CA_CERT: Final = "proxy_ca_cert"
 CONF_LOCATION: Final = "location"
 CONF_SCAN_INTERVAL_MIN: Final = "scan_interval_minutes"
+CONF_CACHED_DATA: Final = "cached_data"
+CONF_CHARGER_LIVE_STATUS: Final = "charger_live_status"
 
 DEFAULT_SCAN_INTERVAL_MIN: Final = 15
 MIN_SCAN_INTERVAL_MIN: Final = 5
 MAX_SCAN_INTERVAL_MIN: Final = 1440
 
 HTTP_TIMEOUT: Final = timedelta(seconds=30)
+
+# vehicle_data_cached (Tesla's last-known copy; never wakes the car). One billed
+# "data" request each. Fetched once after the car stops being online, then at
+# most every CACHED_MIN_GAP, and at least every CACHED_REFRESH_INTERVAL while the
+# car stays away. Never fetched while the car is online.
+CACHED_REFRESH_INTERVAL: Final = timedelta(hours=6)
+CACHED_MIN_GAP: Final = timedelta(hours=1)
+# charger_live_status (Wall Connectors): one extra billed "data" request per
+# energy site per poll while a connector is in use or in a fault state. While
+# every connector is idle it is read at most this often.
+CHARGER_IDLE_INTERVAL: Final = timedelta(hours=1)
 
 STATE_ONLINE: Final = "online"
 STATE_ASLEEP: Final = "asleep"
@@ -79,9 +92,26 @@ EVENT_WALL_CONNECTOR_SESSION: Final = "vehicle_fleet_wall_connector_session"
 
 # Enum values observed in public live_status captures (raw code kept as an attribute):
 # 2 = unplugged (no vin); 4 = plugged in, not charging (vin present, power 0);
-# 1 = charging (vin present, power > 0). Other codes stay unknown.
+# 1 = charging (vin present, power > 0); 3 = plugged in, not charging (third-party
+# schema; same word as 4). Other codes stay unknown.
 WALL_CONNECTOR_STATES: Final[dict[int, str]] = {
     1: "charging",
     2: "unplugged",
+    3: "plugged_not_charging",
     4: "plugged_not_charging",
 }
+# The distinct enum words, in a stable order (the options of the state sensor).
+WALL_CONNECTOR_STATE_OPTIONS: Final[list[str]] = list(dict.fromkeys(WALL_CONNECTOR_STATES.values()))
+
+# Plain-words status line for each state word.
+WALL_CONNECTOR_STATE_TEXT: Final[dict[str, str]] = {
+    "charging": "Charging",
+    "unplugged": "Not plugged in",
+    "plugged_not_charging": "Plugged in, not charging",
+}
+
+# Fault codes. Tesla publishes no list. Public captures show 2 on healthy
+# connectors, both plugged in and not, and a third-party schema documents 0 as
+# "no fault". Both count as "no fault reported"; any other code is shown as a
+# fault with its raw number, and nothing is guessed about what it means.
+NO_FAULT_CODES: Final = frozenset({0, 2})

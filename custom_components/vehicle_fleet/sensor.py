@@ -33,8 +33,8 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.variance import ignore_variance
 
 from . import VehicleFleetConfigEntry
-from .const import DOMAIN, STATE_ONLINE, VEHICLE_STATES, WALL_CONNECTOR_STATES
-from .energy import EnergySiteCoordinator, vin_last6
+from .const import DOMAIN, STATE_ONLINE, VEHICLE_STATES, WALL_CONNECTOR_STATE_OPTIONS
+from .energy import EnergySiteCoordinator, fault_text, status_text, vin_last6
 from .entity import VehicleFleetEntity, WallConnectorEntity
 from .usage_sensor import USAGE_DESCRIPTIONS, UsageSensor
 
@@ -270,6 +270,7 @@ def _wall_connector_entities(coordinator: EnergySiteCoordinator, din: str) -> li
     return [
         WallConnectorVinSensor(coordinator, din, device),
         WallConnectorStateSensor(coordinator, din, device),
+        WallConnectorStatusSensor(coordinator, din, device),
         WallConnectorPowerSensor(coordinator, din, device),
         WallConnectorFaultSensor(coordinator, din, device),
         WallConnectorSessionEnergySensor(coordinator, din, device),
@@ -296,6 +297,7 @@ async def async_setup_entry(
                 for d in LOCATION_DESCRIPTIONS
             )
         entities.append(VehicleFleetDataAgeSensor(vehicle))
+        entities.append(VehicleFleetDataAsOfSensor(vehicle))
     data = entry.runtime_data
     entities.extend(
         UsageSensor(data.usage, data.usage_device, entry.entry_id, description)
@@ -422,6 +424,36 @@ class VehicleFleetDataAgeSensor(VehicleFleetEntity, SensorEntity):
         return {"vehicle_data_reads_since_start": self.coordinator.vehicle_data_calls}
 
 
+class VehicleFleetDataAsOfSensor(VehicleFleetEntity, SensorEntity):
+    """When the values shown were measured: the last live read, or Tesla's cached copy.
+
+    While the car is not online the values are the last known ones; the attributes
+    say so (``is_cached``) and where they came from (``data_source``: ``live``,
+    ``tesla_cache`` or ``stored``), so a card can read "Asleep, showing values
+    from <time>".
+    """
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, vehicle) -> None:
+        """Initialize."""
+        super().__init__(vehicle, "data_as_of")
+
+    @property
+    def native_value(self) -> datetime | None:
+        """When the shown values were measured."""
+        return self.coordinator.data_as_of
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Whether the values are last known ones, and their source."""
+        return {
+            "is_cached": bool(self.get("is_cached")),
+            "data_source": self.get("data_source"),
+            "cached_data_reads_since_start": self.coordinator.cached_data_calls,
+        }
+
 
 class WallConnectorVinSensor(WallConnectorEntity, SensorEntity):
     """VIN of the vehicle on the cable; unknown when unplugged."""
@@ -453,7 +485,7 @@ class WallConnectorStateSensor(WallConnectorEntity, SensorEntity):
     """Mapped wall_connector_state; raw code kept as an attribute."""
 
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = list(WALL_CONNECTOR_STATES.values())
+    _attr_options = WALL_CONNECTOR_STATE_OPTIONS
 
     def __init__(self, coordinator: EnergySiteCoordinator, din: str, device: DeviceInfo) -> None:
         """Initialize."""
@@ -468,6 +500,32 @@ class WallConnectorStateSensor(WallConnectorEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         """The raw wall_connector_state integer."""
         return {"wall_connector_state": self.connector().get("wall_connector_state")}
+
+
+class WallConnectorStatusSensor(WallConnectorEntity, SensorEntity):
+    """One plain-words line: state, power while charging, and any fault."""
+
+    def __init__(self, coordinator: EnergySiteCoordinator, din: str, device: DeviceInfo) -> None:
+        """Initialize."""
+        super().__init__(coordinator, din, "wall_connector_status", device)
+
+    @property
+    def native_value(self) -> str | None:
+        """For example "Charging at 7.2 kW" or "Plugged in, not charging"."""
+        return status_text(self.connector())
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Raw state and fault codes, and which endpoint answered."""
+        data = self.connector()
+        return {
+            "state": data.get("state"),
+            "wall_connector_state": data.get("wall_connector_state"),
+            "wall_connector_fault_state": data.get("wall_connector_fault_state"),
+            "source": data.get("status_source"),
+            "updated_at": data.get("updated_at"),
+            "din": self.din,
+        }
 
 
 class WallConnectorPowerSensor(WallConnectorEntity, SensorEntity):
@@ -502,6 +560,11 @@ class WallConnectorFaultSensor(WallConnectorEntity, SensorEntity):
     def native_value(self) -> int | None:
         """The raw fault code."""
         return self.connector().get("wall_connector_fault_state")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Plain words: None when the code means no fault."""
+        return {"fault": fault_text(self.connector().get("wall_connector_fault_state"))}
 
 
 class WallConnectorLastSessionSensor(WallConnectorEntity, SensorEntity):

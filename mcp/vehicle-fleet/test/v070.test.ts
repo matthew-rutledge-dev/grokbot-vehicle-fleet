@@ -138,7 +138,7 @@ test("off-grid reserve: hidden and refused unless read-only is explicitly off (f
     const c = await connect(ctx);
     const names = (await c.listTools()).tools.map((t) => t.name);
     assert.ok(!names.includes(TOOL), String(ro));
-    assert.equal(names.length, 31, `exactly the 31 read tools with both opt-ins on, read-only ${String(ro)}`);
+    assert.equal(names.length, 32, `exactly the 32 read tools with both opt-ins on, read-only ${String(ro)}`);
     const res = await c.callTool({ name: TOOL, arguments: { [FIELD]: 20, ...intent } });
     assert.equal(isError(res), true);
     assert.equal(body(res).readOnly, true);
