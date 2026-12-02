@@ -1,7 +1,10 @@
-"""Energy-site coordinator: Wall Connector live_status only.
+"""Energy-site coordinator: Wall Connector live_status and charger_live_status.
 
 Read-only. Polls GET /api/1/energy_sites/{id}/live_status on the same scan
-interval as the vehicles. Never calls a vehicle endpoint and never wakes a car.
+interval as the vehicles. While a Wall Connector is in use (or reports a fault)
+it also reads charger_live_status on that interval, and only about hourly while
+every connector is idle; the dedicated answer wins over live_status for the
+fields both carry. Never calls a vehicle endpoint and never wakes a car.
 
 A missing wall_connectors list is treated as empty. A 403 (missing
 energy_device_data, or no access to the site) is logged once and does not
@@ -23,10 +26,13 @@ from homeassistant.util import dt as dt_util
 
 from .api import FleetAuthError, FleetClient, FleetError, FleetRateLimited
 from .const import (
+    CHARGER_IDLE_INTERVAL,
     DOMAIN,
     EVENT_WALL_CONNECTOR_SESSION,
     LOGGER,
+    NO_FAULT_CODES,
     STORAGE_VERSION,
+    WALL_CONNECTOR_STATE_TEXT,
     WALL_CONNECTOR_STATES,
 )
 
@@ -131,6 +137,77 @@ def is_plugged(state: int | None, vin: str | None) -> bool:
     if state in WALL_CONNECTOR_STATES and WALL_CONNECTOR_STATES[state] != "unplugged":
         return True
     return False
+
+
+# Fields charger_live_status may carry for a connector. They use the same
+# names and units as live_status (state code, fault code, power in watts, VIN),
+# and a field that is missing or not the expected type is simply not used.
+CHARGER_FIELDS = (
+    "wall_connector_state",
+    "wall_connector_fault_state",
+    "wall_connector_power",
+    "vin",
+)
+
+
+def charger_overlay(payload: Any) -> dict[str, dict[str, Any]]:
+    """Per-din fields taken from a charger_live_status answer (untyped, so checked)."""
+    overlay: dict[str, dict[str, Any]] = {}
+    for item in parse_wall_connectors(payload):
+        fields: dict[str, Any] = {}
+        state = _int_or_none(item.get("wall_connector_state"))
+        if state is not None:
+            fields["wall_connector_state"] = state
+        fault = _int_or_none(item.get("wall_connector_fault_state"))
+        if fault is not None:
+            fields["wall_connector_fault_state"] = fault
+        power = _float_or_none(item.get("wall_connector_power"))
+        if power is not None:
+            fields["wall_connector_power"] = power
+        vin = normalize_vin(item.get("vin"))
+        if vin is not None:
+            fields["vin"] = vin
+        if fields:
+            overlay[item["din"]] = fields
+    return overlay
+
+
+def fault_text(code: int | None) -> str | None:
+    """Plain words for a fault code, or None when there is no fault to report."""
+    if code is None or code in NO_FAULT_CODES:
+        return None
+    return f"Fault code {code}"
+
+
+def status_text(snapshot: dict[str, Any]) -> str | None:
+    """One plain-words line for a connector: state, power while charging, any fault."""
+    if not snapshot:
+        return None
+    word = snapshot.get("state")
+    raw = snapshot.get("wall_connector_state")
+    if word in WALL_CONNECTOR_STATE_TEXT:
+        text = WALL_CONNECTOR_STATE_TEXT[word]
+    elif raw is not None:
+        text = f"Unknown status (code {raw})"
+    else:
+        return None
+    power = snapshot.get("wall_connector_power")
+    if word == "charging" and isinstance(power, int | float) and power > 0:
+        text += f" at {power / 1000:.1f} kW"
+    fault = fault_text(snapshot.get("wall_connector_fault_state"))
+    return f"{text}; {fault}" if fault else text
+
+
+def _in_use(item: dict[str, Any]) -> bool:
+    """True when a live_status connector is plugged in, drawing power or faulted."""
+    state = _int_or_none(item.get("wall_connector_state"))
+    if is_plugged(state, normalize_vin(item.get("vin"))):
+        return True
+    power = _float_or_none(item.get("wall_connector_power"))
+    if power is not None and power > 0:
+        return True
+    fault = _int_or_none(item.get("wall_connector_fault_state"))
+    return fault is not None and fault not in NO_FAULT_CODES
 
 
 def _int_or_none(value: Any) -> int | None:
@@ -438,6 +515,7 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         *,
         interval: timedelta,
         site_name: str | None = None,
+        charger_status: bool = True,
     ) -> None:
         """Initialize. ``site_id`` is a validated digit string."""
         super().__init__(
@@ -453,6 +531,11 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.base_interval = interval
         self.missing_scope = False
         self._logged_missing_scope = False
+        self.charger_status = charger_status
+        self.charger_calls = 0
+        self._charger_scope_missing = False
+        self._charger_last: datetime | None = None
+        self._charger_retry_after: datetime | None = None
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.energy.{site_id}"
         )
@@ -534,8 +617,12 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now = now_dt.isoformat()
         max_dt = max_integration_seconds(self.base_interval)
         current: dict[str, dict[str, Any]] = {}
-        for item in parse_wall_connectors(fresh):
+        items = parse_wall_connectors(fresh)
+        overlay = await self._async_charger_status(items, wall_now)
+        for item in items:
             din = item["din"]
+            if din in overlay:
+                item = {**item, **overlay[din]}
             vin = normalize_vin(item.get("vin"))
             raw_state = _int_or_none(item.get("wall_connector_state"))
             prev = previous.get(din) if isinstance(previous.get(din), dict) else {}
@@ -555,6 +642,7 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "last_session_vin_last6": vin_last6(last_vin if isinstance(last_vin, str) else None),
                 "last_session_at": last_at,
                 "updated_at": now,
+                "status_source": "charger_live_status" if din in overlay else "live_status",
                 **extra_ids(item),
             }
             ended = apply_session_energy(prev, snapshot, item, now_dt, max_dt)
@@ -575,6 +663,50 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         await self._store.async_save({"wall_connectors": current})
         return data
+
+    def _charger_due(self, items: list[dict[str, Any]], now: datetime) -> bool:
+        """True when charger_live_status should be read on this poll.
+
+        Every poll while a connector is plugged in, drawing power or faulted;
+        otherwise at most once per CHARGER_IDLE_INTERVAL. Never without a
+        connector, after a 403, or inside a back-off after an error.
+        """
+        if not self.charger_status or self._charger_scope_missing or not items:
+            return False
+        if self._charger_retry_after is not None and now < self._charger_retry_after:
+            return False
+        if any(_in_use(item) for item in items):
+            return True
+        return self._charger_last is None or now - self._charger_last >= CHARGER_IDLE_INTERVAL
+
+    async def _async_charger_status(
+        self, items: list[dict[str, Any]], now: datetime
+    ) -> dict[str, dict[str, Any]]:
+        """Read charger_live_status when due. Best effort: a failure never fails the poll."""
+        if not self._charger_due(items, now):
+            return {}
+        # Marked before the call, so a failing endpoint is not asked on every poll.
+        self._charger_last = now
+        try:
+            payload = await self.client.charger_live_status(self.site_id)
+        except FleetAuthError as err:
+            raise ConfigEntryAuthFailed("token rejected") from err
+        except FleetRateLimited:
+            LOGGER.debug("charger_live_status was rate limited; using live_status")
+            return {}
+        except FleetError as err:
+            if is_missing_energy_access(err):
+                self._charger_scope_missing = True
+                LOGGER.warning(
+                    "charger_live_status was refused (HTTP 403); "
+                    "using live_status for Wall Connector state"
+                )
+            else:
+                self._charger_retry_after = now + CHARGER_IDLE_INTERVAL
+                LOGGER.debug("charger_live_status could not be read: %s", err)
+            return {}
+        self.charger_calls += 1
+        return charger_overlay(payload)
 
     @callback
     def _fire_transition(

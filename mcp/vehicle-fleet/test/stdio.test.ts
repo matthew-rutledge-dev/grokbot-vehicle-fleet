@@ -89,7 +89,7 @@ test("initialize + default (placeholders) = read-only: no command tools", async 
     assert.equal(text(res).readOnly, true);
     const b = text(await c.callTool({ name: "describe_boundary", arguments: {} }));
     assert.match(String(b.readOnlyStatus), /unexpanded placeholder/);
-    assert.equal(names.length, 31);
+    assert.equal(names.length, 32);
     const u = text(await c.callTool({ name: "get_api_usage", arguments: {} }));
     assert.equal(u.ok, true);
     assert.equal(u.localEstimate, true);
@@ -107,7 +107,7 @@ test("TESLA_FLEET_READ_ONLY=false exposes commands; no confirm = dry-run with ze
   try {
     const names = (await c.listTools()).tools.map((t) => t.name).sort();
     assert.deepEqual(names, [...READ_TOOLS, ...COMMANDS, ...LOCATION_TOOLS].sort());
-    assert.equal(names.length, 72);
+    assert.equal(names.length, 73);
     assert.ok(names.includes("get_api_usage"));
     const before = hits.length;
     const b = text(await c.callTool({ name: "door_lock", arguments: {} }));
@@ -192,7 +192,7 @@ test("opt-in commands over stdio: placeholders = off; both flags on (with comman
     const tools = (await on.listTools()).tools;
     const names = tools.map((t) => t.name).sort();
     assert.deepEqual(names, [...READ_TOOLS, ...COMMANDS, ...OPT_IN_COMMANDS, ...LOCATION_TOOLS].sort());
-    assert.equal(names.length, 76);
+    assert.equal(names.length, 77);
     assert.ok(!JSON.stringify(tools).includes("7391"));
     const before = hits.length;
     const b = text(await on.callTool({ name: "set_valet_mode", arguments: { on: true, vin: VIN } }));
@@ -206,7 +206,7 @@ test("opt-in commands over stdio: placeholders = off; both flags on (with comman
   try {
     const names = (await ro.listTools()).tools.map((t) => t.name);
     for (const n of OPT_IN_COMMANDS) assert.ok(!names.includes(n), `${n} hidden read-only`);
-    assert.equal(names.length, 31, "read-only with both opt-ins on: exactly the 31 read tools");
+    assert.equal(names.length, 32, "read-only with both opt-ins on: exactly the 32 read tools");
   } finally {
     await ro.close();
   }

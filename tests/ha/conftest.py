@@ -26,6 +26,7 @@ BASE = REGION_BASE_URLS["na"]
 PROXY = "https://proxy.example.com"
 VEHICLE_URL = f"{BASE}/api/1/vehicles/{VIN}"
 VEHICLE_DATA_URL = f"{VEHICLE_URL}/vehicle_data"
+VEHICLE_DATA_CACHED_URL = f"{VEHICLE_URL}/vehicle_data_cached"
 LIST_URL = f"{BASE}/api/1/vehicles"
 PRODUCTS_URL = f"{BASE}/api/1/products"
 
@@ -90,8 +91,10 @@ async def credential(hass: HomeAssistant) -> None:
     )
 
 
-def make_entry(options: dict[str, Any] | None = None) -> MockConfigEntry:
-    """A configured entry with a valid (placeholder) token."""
+def make_entry(
+    options: dict[str, Any] | None = None, token_ttl: float = 3600
+) -> MockConfigEntry:
+    """A configured entry with a valid (placeholder) token for ``token_ttl`` seconds."""
     return MockConfigEntry(
         domain=DOMAIN,
         title="Vehicle Fleet",
@@ -101,7 +104,7 @@ def make_entry(options: dict[str, Any] | None = None) -> MockConfigEntry:
             "token": {
                 "access_token": "example-access-token",
                 "refresh_token": "example-refresh-token",
-                "expires_at": time.time() + 3600,
+                "expires_at": time.time() + token_ttl,
                 "expires_in": 3600,
                 "token_type": "Bearer",
             },
@@ -116,14 +119,24 @@ def mock_fleet(
     aioclient_mock: AiohttpClientMocker,
     state: str,
     data: dict[str, Any] | None = None,
+    cached: dict[str, Any] | None = None,
+    cached_status: int = 404,
 ) -> None:
-    """Register list, summary and (optionally) vehicle_data responses."""
+    """Register list, summary and (optionally) vehicle_data and vehicle_data_cached responses.
+
+    Without ``cached`` Tesla answers the cached read with ``cached_status`` (404:
+    no cached copy).
+    """
     aioclient_mock.clear_requests()
     aioclient_mock.get(LIST_URL, json={"response": [product(state)], "count": 1})
     # Vehicle-only products list: no energy sites, so no live_status calls.
     aioclient_mock.get(PRODUCTS_URL, json={"response": [product(state)]})
     aioclient_mock.get(VEHICLE_URL, json={"response": product(state)})
     aioclient_mock.get(VEHICLE_DATA_URL, json={"response": data or VEHICLE_DATA})
+    if cached is not None:
+        aioclient_mock.get(VEHICLE_DATA_CACHED_URL, json={"response": cached})
+    else:
+        aioclient_mock.get(VEHICLE_DATA_CACHED_URL, status=cached_status, json={"error": "no cached data"})
 
 
 def calls_to(aioclient_mock: AiohttpClientMocker, path_suffix: str, method: str = "get") -> list:

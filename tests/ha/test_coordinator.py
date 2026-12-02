@@ -100,7 +100,7 @@ async def test_408_counts_as_asleep(
     aioclient_mock.get(
         f"https://fleet-api.prd.na.vn.cloud.tesla.com/api/1/vehicles/{VIN}", status=408
     )
-    await setup_entry(hass, make_entry())
+    await setup_entry(hass, make_entry({"cached_data": False}))
     assert calls_to(aioclient_mock, "/vehicle_data") == []
     assert hass.states.get("sensor.example_car_vehicle_state").state == "asleep"
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.2
+
+Home Assistant: cached car data while the car sleeps, and clearer Wall Connector status. MCP server: one new read-only tool (tool counts: 32 read-only, 73 with commands on, 77 with both opt-ins; two fewer each with location off). No command tools, no wakes.
+
+Home Assistant:
+- **Cached data while the car sleeps** (new option, on by default). While the car is asleep or offline, Tesla's last known copy (`vehicle_data_cached`, documented 2026-11-11; never wakes the car; no location) is read once after the car goes away and then at most every 6 hours (never within an hour of the last read), instead of leaving values stale. An older copy never replaces newer live values, only the four documented blocks are used, and the last location, route and gear states are kept. `vehicle_data` is still never called while the car is away. The request is billed by Tesla: at most about 4 a day per car (about $0.24 a month at the data rate); see `docs/HOME-ASSISTANT.md`.
+- New `sensor.<car>_data_as_of` (when the values shown were measured, with `is_cached`, `data_source`) and `binary_sensor.<car>_showing_cached_values` (on whenever the car is not online), so a card can say "Asleep, showing values from ...".
+- **Wall Connector live status** (new option, on by default). `charger_live_status` is read on the energy poll while a connector is plugged in, drawing power or faulted, and at most hourly while all are idle; its answer wins over `live_status` for state, fault, power and VIN, with a field-by-field fallback. New `sensor.<connector>_charger_status` (plain words, for example "Charging at 7.2 kW") and `binary_sensor.<connector>_fault` (problem). Existing entity ids and unique ids are unchanged.
+- Fault codes: 0 and 2 now count as "no fault reported" (public captures show 2 on healthy connectors); any other code is shown as "Fault code N". State code 3 now maps to `plugged_not_charging`.
+- Options flow: two new switches. The options text explains the cost.
+
+MCP server:
+- `get_charger_live_status` (`GET charger_live_status`): Wall Connectors and Wall Boxes in plain words with power, fault and only the last six characters of the VIN. Cached 60 s, needs `energy_device_data`. The cached-vehicle-data read already exists: section reads default to `vehicle_data_cached`, so there is no new tool for it.
+
 ## 0.9.1
 
 Follow-up docs and hardening. No new tools and no command-tool changes (tool counts unchanged: 31 read-only, 72 with commands on, 76 with both opt-ins).

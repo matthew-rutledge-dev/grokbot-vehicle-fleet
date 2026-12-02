@@ -12,12 +12,15 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntityDescription,
 )
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import VehicleFleetConfigEntry
-from .const import STATE_ONLINE
-from .entity import VehicleFleetEntity
+from .const import NO_FAULT_CODES, STATE_ONLINE
+from .energy import EnergySiteCoordinator, fault_text
+from .entity import VehicleFleetEntity, WallConnectorEntity
+from .sensor import wall_connector_device
 
 PARALLEL_UPDATES = 0
 
@@ -74,6 +77,12 @@ DESCRIPTIONS: tuple[VehicleFleetBinaryDescription, ...] = (
         key="vehicle_state_is_user_present",
         device_class=BinarySensorDeviceClass.PRESENCE,
     ),
+    # On while the car is not online, so every value shown is a last known one
+    # (Tesla's cached copy, or what the last live read left).
+    VehicleFleetBinaryDescription(
+        key="is_cached",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
 )
 
 
@@ -88,6 +97,25 @@ async def async_setup_entry(
         for vehicle in entry.runtime_data.vehicles
         for d in DESCRIPTIONS
     )
+
+    known_dins: set[str] = set()
+
+    @callback
+    def _add_new_connectors() -> None:
+        new: list[BinarySensorEntity] = []
+        for site in entry.runtime_data.energy_sites:
+            for din in site.coordinator.dins():
+                if din in known_dins:
+                    continue
+                known_dins.add(din)
+                device = wall_connector_device(site.coordinator, din)
+                new.append(WallConnectorFaultBinarySensor(site.coordinator, din, device))
+        if new:
+            async_add_entities(new)
+
+    _add_new_connectors()
+    for site in entry.runtime_data.energy_sites:
+        entry.async_on_unload(site.coordinator.async_add_listener(_add_new_connectors))
 
 
 class VehicleFleetBinarySensor(VehicleFleetEntity, BinarySensorEntity):
@@ -105,3 +133,40 @@ class VehicleFleetBinarySensor(VehicleFleetEntity, BinarySensorEntity):
         """Return the (last known) state."""
         value = self._value
         return None if value is None else self.entity_description.is_on(value)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Where the shown values came from, for the cached-data flag."""
+        if self.key != "is_cached":
+            return None
+        as_of = self.coordinator.data_as_of
+        return {
+            "data_source": self.get("data_source"),
+            "data_as_of": as_of.isoformat() if as_of else None,
+        }
+
+
+class WallConnectorFaultBinarySensor(WallConnectorEntity, BinarySensorEntity):
+    """On when a Wall Connector reports a fault code that is not a known no-fault value."""
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, coordinator: EnergySiteCoordinator, din: str, device: DeviceInfo) -> None:
+        """Initialize."""
+        super().__init__(coordinator, din, "wall_connector_fault", device)
+
+    @property
+    def is_on(self) -> bool | None:
+        """True for a fault code other than the no-fault values; None before any reading."""
+        code = self.connector().get("wall_connector_fault_state")
+        return None if code is None else code not in NO_FAULT_CODES
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The raw code and a plain-words description."""
+        code = self.connector().get("wall_connector_fault_state")
+        return {
+            "fault_code": code,
+            "description": fault_text(code) or ("No fault reported" if code is not None else None),
+            "din": self.din,
+        }

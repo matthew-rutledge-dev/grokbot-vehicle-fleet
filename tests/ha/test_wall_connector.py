@@ -31,6 +31,7 @@ from .conftest import (
     BASE,
     LIST_URL,
     PRODUCTS_URL,
+    VEHICLE_DATA_CACHED_URL,
     VEHICLE_DATA_URL,
     VEHICLE_URL,
     VIN,
@@ -44,6 +45,7 @@ DIN = "WC-EXAMPLE-0001"
 DIN2 = "WC-EXAMPLE-0002"
 VIN2 = "5YJ000000EXAMPL2"
 LIVE_URL = f"{BASE}/api/1/energy_sites/{SITE}/live_status"
+CHARGER_URL = f"{BASE}/api/1/energy_sites/{SITE}/charger_live_status"
 
 
 def energy_product() -> dict[str, Any]:
@@ -95,6 +97,8 @@ def mock_energy(
     products: list | None = None,
     live_status: int = 200,
     products_status: int = 200,
+    charger: dict[str, Any] | None = None,
+    charger_status: int = 404,
 ) -> None:
     """Vehicle list plus one energy site and a live_status payload."""
     aioclient_mock.clear_requests()
@@ -108,6 +112,12 @@ def mock_energy(
         )
     aioclient_mock.get(VEHICLE_URL, json={"response": product(vehicle_state)})
     aioclient_mock.get(VEHICLE_DATA_URL, json={"response": {"vin": VIN, "state": vehicle_state}})
+    aioclient_mock.get(VEHICLE_DATA_CACHED_URL, status=404, json={"error": "no cached data"})
+    # charger_live_status is not available unless a test passes an answer.
+    if charger is not None:
+        aioclient_mock.get(CHARGER_URL, json={"response": charger})
+    else:
+        aioclient_mock.get(CHARGER_URL, status=charger_status, json={"error": "not found"})
     if live_status != 200:
         aioclient_mock.get(
             LIVE_URL, status=live_status, json={"error": "unauthorized_missing_scopes"}

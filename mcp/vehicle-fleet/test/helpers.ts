@@ -17,7 +17,7 @@ export const READ_TOOLS = [
   "get_recent_alerts", "get_release_notes", "get_service_status", "get_warranty", "get_recalls",
   "list_energy_sites", "get_energy_live_status", "get_energy_site_info", "get_energy_history",
   "get_security_status", "get_media_state", "get_schedules", "get_wall_connector_charge_history",
-  "get_charging_history", "get_charging_invoice", "get_backup_time_remaining", "get_tariff_rate",
+  "get_charging_history", "get_charging_invoice", "get_backup_time_remaining", "get_tariff_rate", "get_charger_live_status",
 ];
 /** Location tools: listed unless TESLA_FLEET_ENABLE_LOCATION is off. */
 export const LOCATION_TOOLS = ["get_location", "get_nearby_charging_sites"];

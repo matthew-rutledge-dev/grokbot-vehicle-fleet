@@ -33,6 +33,36 @@ export const WALL_CONNECTOR_FIELDS = [
   "powershare_session_state",
 ] as const;
 
+/** Plain words for wall_connector_state. 1 and 2 are observed; 3 and 4 are both "plugged in, not charging". */
+export const WALL_CONNECTOR_STATE_WORDS: Record<number, string> = {
+  1: "charging", 2: "not plugged in", 3: "plugged in, not charging", 4: "plugged in, not charging",
+};
+/** Fault codes Tesla does not publish: 0 is documented as no fault and 2 is seen on healthy connectors. */
+export const WALL_CONNECTOR_NO_FAULT_CODES: readonly number[] = [0, 2];
+
+/** One Wall Connector in plain words. Only the last six VIN characters leave this function. */
+export function describeWallConnector(w: unknown): Record<string, unknown> {
+  const o = (w && typeof w === "object" ? w : {}) as Record<string, unknown>;
+  const state = typeof o.wall_connector_state === "number" ? o.wall_connector_state : undefined;
+  const fault = typeof o.wall_connector_fault_state === "number" ? o.wall_connector_fault_state : undefined;
+  const power = typeof o.wall_connector_power === "number" && Number.isFinite(o.wall_connector_power) ? o.wall_connector_power : undefined;
+  const word = state === undefined ? undefined : WALL_CONNECTOR_STATE_WORDS[state] ?? `unknown status (code ${state})`;
+  const faultText = fault === undefined ? undefined : WALL_CONNECTOR_NO_FAULT_CODES.includes(fault) ? "no fault reported" : `fault code ${fault} (Tesla does not publish fault codes)`;
+  const vin = typeof o.vin === "string" && o.vin.trim() ? o.vin.trim() : undefined;
+  return {
+    din: typeof o.din === "string" ? o.din : undefined,
+    vinLast6: vin ? vin.slice(-6) : undefined,
+    status: word,
+    plugged: state === undefined ? undefined : state !== 2,
+    charging: state === undefined ? undefined : state === 1,
+    powerW: power,
+    fault: faultText,
+    faulted: fault === undefined ? undefined : !WALL_CONNECTOR_NO_FAULT_CODES.includes(fault),
+    wall_connector_state: state,
+    wall_connector_fault_state: fault,
+  };
+}
+
 export const SITE_INFO_FIELDS = [
   "site_name", "backup_reserve_percent", "default_real_mode", "installation_date", "installation_time_zone",
   "version", "battery_count", "nameplate_power", "nameplate_energy", "max_site_meter_power_ac",
@@ -368,6 +398,29 @@ export const ENERGY_TOOLS: ToolDef[] = [
         noLoad: hours === undefined ? undefined : hours === 42,
         summary: hours === undefined ? "Tesla returned no estimate." : hours === 42 ? "No home load right now: more than 24 hours (Tesla reports 42)." : `About ${Math.round(hours * 10) / 10} hours on battery at the recent load.`,
         fields: Object.fromEntries(numeric.slice(0, 10)),
+      };
+    }),
+  },
+  {
+    kind: "read",
+    tool: {
+      name: "get_charger_live_status",
+      description: `Wall Connectors (and Wall Boxes) on the site in plain words: plugged in or not, charging, power in watts, fault, and the last six characters of the connected car's VIN (GET charger_live_status). Tesla documents only that wall_connector_power is in watts and that Wall Boxes appear under wall_boxes with charger_state and charger_power_watts, so fields are read defensively and anything unexpected is left out. Fault codes are not published by Tesla: 0 and 2 mean no fault, any other code is reported with its number. Energy-site read: no car is contacted. One billable data call (cached 60 s). Needs ${ENERGY_SCOPE}. Read-only; do not poll.`,
+      inputSchema: { type: "object", properties: { ...SITE_PROP } },
+    },
+    handler: siteHandler(async (siteId, _args, ctx) => {
+      const { data, ageSec } = await ctx.fleet.energyChargerLiveStatus(siteId);
+      const raw = data.wall_connectors;
+      const list = Array.isArray(raw) ? raw : raw && typeof raw === "object" ? Object.values(raw as Record<string, unknown>) : [];
+      const boxes = Array.isArray(data.wall_boxes) ? (data.wall_boxes as unknown[]) : [];
+      return {
+        ok: true,
+        energy_site_id: siteId,
+        servedFromMemorySec: ageSec,
+        unit: "W (power)",
+        wallConnectors: list.slice(0, 20).map(describeWallConnector),
+        wallBoxes: boxes.slice(0, 20).map((b) => pick(dropLocation((b && typeof b === "object" ? b : {}) as Record<string, unknown>), ["charger_state", "charger_power_watts"])),
+        note: list.length === 0 && boxes.length === 0 ? "Tesla returned no chargers for this site. get_energy_live_status lists the Wall Connectors it knows about." : undefined,
       };
     }),
   },

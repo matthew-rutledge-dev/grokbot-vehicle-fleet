@@ -81,7 +81,7 @@ async def test_polling_counts_state_check_as_other_and_read_as_data(
 ) -> None:
     """Asleep: vehicle list + products + summary are "other", no data call. Online: one data read."""
     mock_fleet(aioclient_mock, "asleep")
-    entry = make_entry()
+    entry = make_entry({"cached_data": False})
     await setup_entry(hass, entry)
     tracker = _tracker(hass, entry)
     assert _counts(tracker.today()) == {"other": (3, 0, 0)}
@@ -244,7 +244,7 @@ async def test_token_refresh_is_counted_as_auth(
 ) -> None:
     """A real refresh (HA's OAuth2Session) is counted once as auth, and not priced."""
     mock_fleet(aioclient_mock, "asleep")
-    entry = make_entry()
+    entry = make_entry({"cached_data": False})
     entry.add_to_hass(hass)
     _expire(hass, entry)
     aioclient_mock.post(
