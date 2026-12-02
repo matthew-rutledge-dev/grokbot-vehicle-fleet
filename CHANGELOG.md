@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.3
+
+Home Assistant fixes and one new flag. No command tools, no wakes. MCP server: `get_vehicle_status` also returns `serviceModePlus` (tool counts unchanged: 32 read-only, 73 with commands on, 77 with both opt-ins).
+
+Home Assistant:
+- **One cached read per sleep.** The paid `vehicle_data_cached` read now happens at most once per sleep: on the first poll after the car goes away. The 6-hour repeats are gone. The next read is allowed only after the car has been seen online (a live read) again, and never within an hour of the last one; the marker is saved, so a restart during the same sleep does not read again. A copy that is not newer than the last live read is ignored. Typical cost: 1 to 3 requests a day per car (roughly $0.06 to $0.18 a month at the data rate). The option stays, default on, and is now labelled "One cached read per sleep".
+- **Free mode.** With the option off no cached read is made, and `sensor.<car>_data_as_of` and `binary_sensor.<car>_showing_cached_values` still work from the last live data at no cost (`data_source` is `stored`), so a card can say "Asleep, values from X".
+- **Service mode.** New `binary_sensor.<car>_service_mode` (from `vehicle_state.service_mode`, with a `service_mode_plus` attribute when the car reports it), filled from live data and from the cached read. Reading it never wakes the car.
+- **Unknown fault codes.** A Wall Connector fault code other than 0 and 2 now reads "Unknown fault (code N), check the Tesla app" and turns the fault binary sensor on. Codes 0 and 2 still mean no fault.
+- **429 on `charger_live_status`.** The Wall Connector read now honours `Retry-After` (at least 1 minute, at most 24 hours), otherwise waits an hour, instead of asking again on every poll. The back-off is saved and survives a restart. A 403 latch still resets on restart (follow-up: saving it needs a reset when the token is renewed with the energy scope).
+
 ## 0.9.2
 
 Home Assistant: cached car data while the car sleeps, and clearer Wall Connector status. MCP server: one new read-only tool (tool counts: 32 read-only, 73 with commands on, 77 with both opt-ins; two fewer each with location off). No command tools, no wakes.

@@ -1,5 +1,5 @@
 /**
- * 0.9.2: read-only get_charger_live_status (Wall Connectors in plain words). Placeholders only; every
+ * 0.9.2 (fault text updated in 0.9.3): read-only get_charger_live_status (Wall Connectors in plain words). Placeholders only; every
  * call goes to the in-process fake, so nothing reaches a network. The cached-vehicle-data read already
  * exists (section reads default to vehicle_data_cached), so there is no new MCP tool for it.
  */
@@ -35,7 +35,7 @@ test("describeWallConnector: plain words, fault rule, last six of the VIN only",
   assert.equal(describeWallConnector({ wall_connector_fault_state: 0 }).faulted, false);
   const faulted = describeWallConnector({ wall_connector_fault_state: 7 });
   assert.equal(faulted.faulted, true);
-  assert.match(String(faulted.fault), /fault code 7/);
+  assert.equal(faulted.fault, "unknown fault (code 7), check the Tesla app");
   // Wrong types and junk give an empty description, never a throw.
   for (const junk of [null, undefined, "x", 5, [], { wall_connector_state: "charging", wall_connector_power: "7200", vin: "  " }]) {
     const d = describeWallConnector(junk);

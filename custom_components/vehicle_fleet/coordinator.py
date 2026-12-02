@@ -9,9 +9,10 @@ Each poll:
 2. Only if the state is ``online``: one ``vehicle_data`` read.
 3. Otherwise keep the last values (also persisted across restarts) and only
    update the state. With the cached-data option on (the default), Tesla's last
-   known copy (``vehicle_data_cached``, which never wakes the car) is read once
-   after the car stops being online, then at most every few hours. Cached data
-   has no location, so the last location values stay as they were.
+   known copy (``vehicle_data_cached``, which never wakes the car) is read ONCE
+   per sleep: on the first poll after the car goes away. The next read is allowed
+   only after the car has been seen online (a live read) again. Cached data has
+   no location, so the last location values stay as they were.
 """
 
 from __future__ import annotations
@@ -35,7 +36,6 @@ from .api import (
 )
 from .const import (
     CACHED_MIN_GAP,
-    CACHED_REFRESH_INTERVAL,
     DOMAIN,
     ENDPOINTS,
     LOCATION_ENDPOINT,
@@ -166,12 +166,14 @@ class VehicleFleetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._store.async_save(values)
         return _derive(values)
 
-    def _cached_due(self, data: dict[str, Any], now: datetime) -> bool:
-        """True when a vehicle_data_cached read is due (never while online).
+    def _cached_due(self, data: dict[str, Any]) -> bool:
+        """True when the one vehicle_data_cached read of this sleep is due.
 
-        Due once when nothing was ever fetched, once after a live read (the car
-        went away since), and every CACHED_REFRESH_INTERVAL while it stays away,
-        but never twice within CACHED_MIN_GAP.
+        Never while online (only called when the car is away). Due when nothing
+        was ever fetched, or when the car has been seen online (a live read)
+        since the last fetch. Otherwise the answer is no, however long the car
+        sleeps: one read per sleep, with no timed repeats. A car that flaps
+        awake and away is held to one read per CACHED_MIN_GAP.
         """
         if not self.cached_data or self._cached_unsupported:
             return False
@@ -179,11 +181,8 @@ class VehicleFleetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         fetched = dt_util.parse_datetime(raw) if isinstance(raw, str) else None
         if fetched is None:
             return True
-        gap = now - fetched
-        if gap < CACHED_MIN_GAP:
+        if dt_util.utcnow() - fetched < CACHED_MIN_GAP:
             return False
-        if gap >= CACHED_REFRESH_INTERVAL:
-            return True
         updated = self.data_updated
         return updated is not None and updated > fetched
 
@@ -194,7 +193,7 @@ class VehicleFleetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         car is not online. Never calls vehicle_data and never wakes the car.
         """
         now = dt_util.utcnow()
-        if not self._cached_due(data, now):
+        if not self._cached_due(data):
             return
         # Marked before the call, so a failing endpoint is not retried every poll,
         # and saved after it, so a restart does not ask again.

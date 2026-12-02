@@ -1,4 +1,4 @@
-# Home Assistant integration: `vehicle_fleet` (0.9.2)
+# Home Assistant integration: `vehicle_fleet` (0.9.3)
 
 A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Display name: **Vehicle Fleet**. Works with Tesla vehicles through the official Fleet API, using your own developer application. It is a separate Python package and shares no runtime code with the Node MCP server in `mcp/vehicle-fleet/`; the two share only the version number.
 
@@ -35,7 +35,7 @@ Each poll, per vehicle:
 1. `GET /api/1/vehicles/{vin}`: the vehicle summary with its connectivity state. This never wakes the car.
 2. Only if the state is `online`: one `vehicle_data` read (charge, climate, drive, vehicle state and config, plus `location_data` when location is on).
 3. If the car is `asleep` or `offline`: no `vehicle_data` call, ever. All sensors keep their last values (also saved across Home Assistant restarts), and `sensor.<car>_data_age` shows when they were last read live.
-4. While the car is away, and the **Show last known values while the car sleeps** option is on (the default), Tesla's last known copy is read now and then from `vehicle_data_cached` (see [Cached data while the car sleeps](#cached-data-while-the-car-sleeps)). That endpoint never wakes the car and never contains location, so the last location is kept.
+4. While the car is away, and the **One cached read per sleep** option is on (the default), Tesla's last known copy is read once per sleep from `vehicle_data_cached` (see [Cached data while the car sleeps](#cached-data-while-the-car-sleeps)). That endpoint never wakes the car and never contains location, so the last location is kept.
 
 The integration **never wakes the car on its own** and never polls to keep it awake. The only wake is the **Wake** button, and only when commands are enabled and you press it.
 
@@ -57,7 +57,7 @@ Tesla bills Fleet API usage by category; check developer.tesla.com for current p
 - `vehicle_data` is made only while the car is already online. Worst case (car online all month): about 2,900 data reads, roughly **$6 a month**. A car that sleeps most of the day costs a fraction of that.
 - Each energy site adds one `live_status` data call per poll, about another 2,900 calls (~$6) a month at 15 minutes, whether or not a car is plugged in.
 - `charger_live_status` adds one more data call per site per poll while a Wall Connector is in use (a 2-hour charge is 8 polls, so about 8 calls), and at most 24 calls a day while everything is idle (about 720 a month, ~$1.44). Turn the option off to drop it entirely.
-- `vehicle_data_cached` adds at most 4 data calls a day per car while it stays away (one after it goes away, then one every 6 hours), about 120 a month, ~$0.24, and at most one an hour if the car keeps flipping between online and asleep. It is billed (a 404 or 412 answer still counts, any status below 500 does), so it is not free; it is just small. Turn the option off to drop it entirely.
+- `vehicle_data_cached` adds one data call per sleep per car: the first poll after the car goes away, and nothing more until the car has been seen awake (online, read live) again. That is typically 1 to 3 a day (about 30 to 90 a month, roughly $0.06 to $0.18), and never more than one an hour even if the car keeps flipping between online and asleep. It is billed (a 404 or 412 answer still counts, any status below 500 does), so it is not free; it is just small. Turn the option off to drop it entirely; the data-as-of and cached-values entities still work, from the last live read, at no cost.
 - The pricing category of the state read (`GET /api/1/vehicles/{vin}`) is not confirmed (open item in `BACKLOG.md`). If it is billed as a data call, add up to another ~2,900 calls (~$6) a month at 15 minutes.
 - Commands (user actions only) and the Wake button are billed in their own categories.
 
@@ -69,9 +69,9 @@ Tesla documents `GET /api/1/vehicles/{vin}/vehicle_data_cached` (added 2026-11-1
 
 How the integration uses it (never while the car is online, and never in place of a live read):
 
-- One read when the car is first seen away from the online state (also once after a restart that finds no earlier read), then at most one every 6 hours while it stays away. If the car goes online and away again, a new read is allowed, but never within an hour of the last one.
-- The answer is used only when its newest block `timestamp` is newer than the last live read, so an older copy never replaces newer values. Only the four documented blocks are taken; anything else in the answer (drive state, location, media, state, VIN) is ignored.
-- A 404, a 5xx or a network error is not retried until the next window; a 412 stops cached reads for that car until Home Assistant restarts; a 401 starts reauth like any other read.
+- **One read per sleep.** One read on the first poll after the car goes away (also once after a restart that finds no earlier read). No timed repeats: however long the car sleeps, there is no second read. The next one is allowed only after the car has been seen online (a live read) again, and never within an hour of the previous one. The read marker is saved, so a restart during the same sleep does not read again.
+- The answer is used only if its newest block `timestamp` is newer than the last live read; otherwise it is ignored (and still counts as this sleep's one read), so an older copy never replaces newer values. Only the four documented blocks are taken; anything else in the answer (drive state, location, media, state, VIN) is ignored.
+- A 404, a 5xx or a network error is not retried during the same sleep; a 412 stops cached reads for that car until Home Assistant restarts; a 401 starts reauth like any other read.
 - Location is never part of it: the last location, route and gear states are kept as they were (route and gear still go unavailable while the car is away, as before).
 
 Tesla's page lists the pricing category inside a collapsed section that this project could not read, so the cost above assumes the same "data" rate as `vehicle_data` ($1 per 500 requests, $0.002 each). Treat it as billed, and check the endpoint's *Pricing Category* in Tesla's docs and the billing page of your app. The local usage report counts it under data.
@@ -79,7 +79,11 @@ Tesla's page lists the pricing category inside a collapsed section that this pro
 Entities that tell a dashboard what it is showing:
 
 - `sensor.<car>_data_as_of` (timestamp, diagnostic): when the values shown were measured, the live read time or Tesla's cached timestamp. Attributes `is_cached`, `data_source` (`live`, `tesla_cache` or `stored`) and `cached_data_reads_since_start`.
-- `binary_sensor.<car>_showing_cached_values` (diagnostic): on whenever the car is not online, so the values are last known ones. Attributes `data_source` and `data_as_of`. With the option off it is still on while the car is away, and `data_source` is then `stored`.
+- `binary_sensor.<car>_showing_cached_values` (diagnostic): on whenever the car is not online, so the values are last known ones. Attributes `data_source` and `data_as_of`.
+
+**Free mode (option off).** No cached read is ever made. Both entities above still work from the last live data at zero cost: while the car is away the binary sensor is on, `data_source` is `stored`, and `data_as_of` is the time of the last live read. The dashboard can still say "Asleep, values from X".
+
+- `binary_sensor.<car>_service_mode` (0.9.3): Tesla's `vehicle_state.service_mode` flag (on while the car is in service mode, for example at a service centre). The attribute `service_mode_plus` is added when the car reports `service_mode_plus`. It is filled from live data and from the one cached read per sleep, so it can be a few hours old while the car sleeps; like every value, it shows `data_as_of`. Unknown until the car has reported it. Reading it never wakes the car.
 
 A card can say "Asleep, showing values from {{ states('sensor.<car>_data_as_of') }}" when the binary sensor is on.
 
@@ -90,7 +94,7 @@ A card can say "Asleep, showing values from {{ states('sensor.<car>_data_as_of')
 Plain words:
 
 - State codes: 1 charging, 2 not plugged in, 3 and 4 plugged in, not charging. Any other code shows as "Unknown status (code N)".
-- Fault codes: Tesla publishes no list. Public captures show 2 on healthy connectors, plugged in and not, and a third-party schema documents 0 as "no fault". So 0 and 2 mean no fault reported; any other code turns the fault problem sensor on and is shown as "Fault code N". Nothing is guessed about what a code means.
+- Fault codes: Tesla publishes no list. Public captures show 2 on healthy connectors, plugged in and not, and a third-party schema documents 0 as "no fault". So 0 and 2 mean no fault reported; any other code turns the fault problem sensor on and is shown as "Unknown fault (code N), check the Tesla app". Nothing is guessed about what a code means.
 
 Note: some older cars (pre-2021 Model S/X) may not fall asleep while their data is read regularly. If yours stays online, use a longer interval.
 
@@ -127,7 +131,7 @@ Entities (device **Fleet API usage**, entity ids such as `sensor.fleet_api_usage
 | Enable commands | **off** | Read-only until you turn this on. While off, no lock, climate, number, select, switch or button entities exist, and the API client refuses commands (fails closed). If the stored proxy URL is missing or no longer valid at startup, the integration stays read-only and logs a warning. |
 | Command proxy URL | empty | Base URL of your `tesla-http-proxy`, for example `https://proxy.example.com`. https only; plain http only on localhost. Required to enable commands. |
 | Command proxy CA certificate path | empty | Optional CA file for a proxy with a private certificate. |
-| Show last known values while the car sleeps | on | Reads Tesla's cached copy of the car data (`vehicle_data_cached`) while the car is away: at most 4 billed requests a day per car. Never wakes the car, never touches location. See [Cached data while the car sleeps](#cached-data-while-the-car-sleeps). |
+| One cached read per sleep | on | One read of Tesla's cached copy of the car data (`vehicle_data_cached`) per sleep, on the first poll after the car goes away (typically 1 to 3 billed requests a day per car). Off: the data-as-of entities still work from the last live data, at no cost. Never wakes the car, never touches location. See [Cached data while the car sleeps](#cached-data-while-the-car-sleeps). |
 | Read Wall Connector live status | on | Reads `charger_live_status` for each energy site that has a Wall Connector: every poll while one is in use, at most hourly while all are idle. Billed as data. |
 
 ## Entities
@@ -137,7 +141,7 @@ Device name = the car's display name (the full VIN is not shown on the device pa
 **Always (read-only):**
 
 - Sensors: battery level, battery range, charging (state), charge limit, charger power, charge energy added, charge rate, time to full charge, speed, distance and time to arrival (unavailable when there is no route), inside and outside temperature, odometer, four tire pressures, vehicle state (online/asleep/offline), data age, data as of (0.9.2: when the shown values were measured; attributes say whether they are cached).
-- Binary sensors: status (connectivity), showing cached values (0.9.2), charge cable, Sentry mode, dashcam, user present, four doors, charge port door, frunk, trunk, four windows.
+- Binary sensors: status (connectivity), showing cached values (0.9.2), service mode (0.9.3; `service_mode_plus` attribute when the car reports it; filled from live data and the one cached read per sleep, never wakes the car), charge cable, Sentry mode, dashcam, user present, four doors, charge port door, frunk, trunk, four windows.
 - Update: software version (read-only; no install action).
 - API usage report on its own **Fleet API usage** device: calls and estimated cost per day and month (see above).
 - Device tracker: location (unless turned off). It carries `heading`, `speed` (mph) and `gps_as_of` (time of the GPS fix) as attributes when Tesla sends them. Distance and time to arrival still work when location is off; they come from `drive_state`, not coordinates.
@@ -146,7 +150,7 @@ Device name = the car's display name (the full VIN is not shown on the device pa
   - Sensors `Destination` (text), `Traffic delay` (minutes) and `Battery on arrival` (%), unavailable without a route or when the car is not online.
   - Sensor `Gear` (parked, drive, reverse, neutral; null from Tesla means parked) and sensor `Heading` (degrees, with a `compass` attribute such as `NE`). `Gear` is unavailable when the car is not online; `Heading` keeps its last value.
   - A sleeping car keeps its last values for everything else, but never shows an old route or a gear: those go unavailable until the next online read.
-- Wall Connector (one device per charger, from energy-site `live_status`, when the account has an energy site and the token has `energy_device_data`): connected vehicle last 6 of the VIN (unknown when unplugged; full VIN in a `vin` attribute), status (`unplugged`, `plugged_not_charging`, `charging`; raw code in an attribute), power and fault state (raw code), and, since 0.9.2, a plain-words **Charger status** line (for example "Charging at 7.2 kW", "Plugged in, not charging", "Not plugged in; Fault code 7") and a **Fault** problem sensor (on only for a fault code other than 0 or 2), plus last session vehicle (last 6 as the state, kept after unplug; full VIN in a `vin` attribute), session energy (kWh, `total_increasing`, resets at plug-in) and last session energy (full VIN in a `vin` attribute). Session energy is the trapezoid of `wall_connector_power` between polls, or a session energy field from `live_status` when one is present. A `vehicle_fleet_wall_connector_session` event is fired on plug-in, unplug or VIN change (`din`, `vin`, `vin_last6`, `previous_vin`, timestamps). The unplug event also includes `energy_kwh`, `started`, `ended` and `vin` (the car that left), so you can build per-VIN totals and a per-car charging chart in Home Assistant. There is no documented separate car SID; the VIN is the unique car identifier when Tesla reports it. If a `sid` / `vehicle_id` / `session_id` field is present, it is passed through as an attribute. A local Wall Connector integration, where you have one, is still the cheaper source for current and voltage, and for a lifetime energy meter; this path identifies which car charged and estimates session energy from Fleet `live_status`.
+- Wall Connector (one device per charger, from energy-site `live_status`, when the account has an energy site and the token has `energy_device_data`): connected vehicle last 6 of the VIN (unknown when unplugged; full VIN in a `vin` attribute), status (`unplugged`, `plugged_not_charging`, `charging`; raw code in an attribute), power and fault state (raw code), and, since 0.9.2, a plain-words **Charger status** line (for example "Charging at 7.2 kW", "Plugged in, not charging", "Not plugged in; Unknown fault (code 7), check the Tesla app") and a **Fault** problem sensor (on only for a fault code other than 0 or 2), plus last session vehicle (last 6 as the state, kept after unplug; full VIN in a `vin` attribute), session energy (kWh, `total_increasing`, resets at plug-in) and last session energy (full VIN in a `vin` attribute). Session energy is the trapezoid of `wall_connector_power` between polls, or a session energy field from `live_status` when one is present. A `vehicle_fleet_wall_connector_session` event is fired on plug-in, unplug or VIN change (`din`, `vin`, `vin_last6`, `previous_vin`, timestamps). The unplug event also includes `energy_kwh`, `started`, `ended` and `vin` (the car that left), so you can build per-VIN totals and a per-car charging chart in Home Assistant. There is no documented separate car SID; the VIN is the unique car identifier when Tesla reports it. If a `sid` / `vehicle_id` / `session_id` field is present, it is passed through as an attribute. A local Wall Connector integration, where you have one, is still the cheaper source for current and voltage, and for a lifetime energy meter; this path identifies which car charged and estimates session energy from Fleet `live_status`.
 
 **Only with commands enabled** (each checks the car is already online first and refuses otherwise; nothing wakes the car):
 

@@ -13,7 +13,7 @@ const noWake = (calls: Array<{ url: string }>) => !calls.some((c) => /wake_up|\/
 function statusData() {
   const d = fixtureData();
   Object.assign(d.vehicle_state as Record<string, unknown>, {
-    car_version: "2026.32.1 0123456789ab", odometer: 21000.44, service_mode: false,
+    car_version: "2026.32.1 0123456789ab", odometer: 21000.44, service_mode: false, service_mode_plus: false,
     software_update: { status: "downloading", version: "2026.38.2", download_perc: 40, install_perc: 1, expected_duration_sec: 2700, scheduled_time_ms: 0 },
     tpms_rcp_front_value: 2.9, tpms_rcp_rear_value: 2.9,
   });
@@ -30,6 +30,7 @@ test("get_vehicle_status: firmware, pending update, odometer mi+km, service mode
   assert.equal(s.firmware, "2026.32.1");
   assert.deepEqual(s.odometer, { mi: 21000.4, km: 33796.9 });
   assert.equal(s.serviceMode, false);
+  assert.equal(s.serviceModePlus, false);
   const u = s.softwareUpdate as Record<string, unknown>;
   assert.equal(u.status, "downloading");
   assert.equal(u.version, "2026.38.2");

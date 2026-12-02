@@ -91,7 +91,7 @@ export function hhmm(min: unknown): string | undefined {
 }
 
 /** Firmware, pending software update, odometer, service mode (vehicle_state; names per the Fleet Telemetry field mapping). */
-export const STATUS_FIELDS = ["car_version", "odometer", "service_mode", "software_update"] as const;
+export const STATUS_FIELDS = ["car_version", "odometer", "service_mode", "service_mode_plus", "software_update"] as const;
 export const SOFTWARE_UPDATE_FIELDS = [
   "status", "version", "download_perc", "install_perc", "expected_duration_sec", "scheduled_time_ms",
 ] as const;
@@ -114,6 +114,7 @@ export function statusSummary(f: Record<string, unknown>): Record<string, unknow
     } : undefined,
     odometer: odo === undefined ? undefined : { mi: Math.round(odo * 10) / 10, km: Math.round(odo * MI_TO_KM * 10) / 10 },
     serviceMode: f.service_mode,
+    serviceModePlus: f.service_mode_plus,
   };
 }
 

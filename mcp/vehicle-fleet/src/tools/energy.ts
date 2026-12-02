@@ -47,7 +47,7 @@ export function describeWallConnector(w: unknown): Record<string, unknown> {
   const fault = typeof o.wall_connector_fault_state === "number" ? o.wall_connector_fault_state : undefined;
   const power = typeof o.wall_connector_power === "number" && Number.isFinite(o.wall_connector_power) ? o.wall_connector_power : undefined;
   const word = state === undefined ? undefined : WALL_CONNECTOR_STATE_WORDS[state] ?? `unknown status (code ${state})`;
-  const faultText = fault === undefined ? undefined : WALL_CONNECTOR_NO_FAULT_CODES.includes(fault) ? "no fault reported" : `fault code ${fault} (Tesla does not publish fault codes)`;
+  const faultText = fault === undefined ? undefined : WALL_CONNECTOR_NO_FAULT_CODES.includes(fault) ? "no fault reported" : `unknown fault (code ${fault}), check the Tesla app`;
   const vin = typeof o.vin === "string" && o.vin.trim() ? o.vin.trim() : undefined;
   return {
     din: typeof o.din === "string" ? o.din : undefined,

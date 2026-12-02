@@ -27,6 +27,7 @@ from homeassistant.util import dt as dt_util
 from .api import FleetAuthError, FleetClient, FleetError, FleetRateLimited
 from .const import (
     CHARGER_IDLE_INTERVAL,
+    CHARGER_MAX_BACKOFF_S,
     DOMAIN,
     EVENT_WALL_CONNECTOR_SESSION,
     LOGGER,
@@ -176,7 +177,7 @@ def fault_text(code: int | None) -> str | None:
     """Plain words for a fault code, or None when there is no fault to report."""
     if code is None or code in NO_FAULT_CODES:
         return None
-    return f"Fault code {code}"
+    return f"Unknown fault (code {code}), check the Tesla app"
 
 
 def status_text(snapshot: dict[str, Any]) -> str | None:
@@ -545,11 +546,23 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "missing_scope": False,
         }
 
+    def _storable(self, connectors: dict[str, Any]) -> dict[str, Any]:
+        """What is saved: connector snapshots, and a charger back-off still in force."""
+        saved: dict[str, Any] = {"wall_connectors": connectors}
+        if self._charger_retry_after is not None and self._charger_retry_after > dt_util.utcnow():
+            saved["charger_retry_after"] = self._charger_retry_after.isoformat()
+        return saved
+
     async def async_restore(self) -> None:
         """Load last connector snapshots (last session VIN and energy) with no API call."""
         stored = await self._store.async_load()
         if not isinstance(stored, dict):
             return
+        raw = stored.get("charger_retry_after")
+        until = dt_util.parse_datetime(raw) if isinstance(raw, str) else None
+        if until is not None and until > dt_util.utcnow():
+            # A restart must not skip a back-off (429 or an error) that is still running.
+            self._charger_retry_after = until
         connectors = stored.get("wall_connectors")
         if not isinstance(connectors, dict):
             return
@@ -661,7 +674,7 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "wall_connectors": current,
             "missing_scope": False,
         }
-        await self._store.async_save({"wall_connectors": current})
+        await self._store.async_save(self._storable(current))
         return data
 
     def _charger_due(self, items: list[dict[str, Any]], now: datetime) -> bool:
@@ -691,7 +704,15 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             payload = await self.client.charger_live_status(self.site_id)
         except FleetAuthError as err:
             raise ConfigEntryAuthFailed("token rejected") from err
-        except FleetRateLimited:
+        except FleetRateLimited as err:
+            # Honour Retry-After when Tesla sent one, otherwise wait an hour, so
+            # the next poll does not ask again.
+            wait = (
+                timedelta(seconds=min(max(err.retry_after, 60), CHARGER_MAX_BACKOFF_S))
+                if err.retry_after
+                else CHARGER_IDLE_INTERVAL
+            )
+            self._charger_retry_after = now + wait
             LOGGER.debug("charger_live_status was rate limited; using live_status")
             return {}
         except FleetError as err:
