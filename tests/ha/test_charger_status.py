@@ -10,6 +10,7 @@ from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
@@ -93,16 +94,16 @@ def test_state_codes_and_plain_words() -> None:
     assert status_text({"state": None, "wall_connector_state": None}) is None
     assert (
         status_text({"state": "unplugged", "wall_connector_state": 2, "wall_connector_fault_state": 7})
-        == "Not plugged in; Fault code 7"
+        == "Not plugged in; Unknown fault (code 7), check the Tesla app"
     )
 
 
 def test_fault_codes_zero_and_two_are_no_fault() -> None:
-    """0 (documented) and 2 (seen on healthy connectors) mean no fault; others are shown raw."""
+    """0 (documented) and 2 (seen on healthy connectors) mean no fault; others read 'Unknown fault (code N), check the Tesla app'."""
     assert fault_text(None) is None
     assert fault_text(0) is None
     assert fault_text(2) is None
-    assert fault_text(5) == "Fault code 5"
+    assert fault_text(5) == "Unknown fault (code 5), check the Tesla app"
 
 
 def test_charger_overlay_is_defensive() -> None:
@@ -174,7 +175,7 @@ async def test_charger_answer_wins_and_new_entities_show_plain_words(
 async def test_fault_code_turns_the_problem_sensor_on(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, entity_registry: er.EntityRegistry
 ) -> None:
-    """Any code other than 0 or 2 is a fault, shown with its raw number."""
+    """Any code other than 0 or 2 is a fault, shown as an unknown fault with its number."""
     mock_energy(
         aioclient_mock,
         live=live_payload(state=2, power=0, fault=2),
@@ -184,9 +185,9 @@ async def test_fault_code_turns_the_problem_sensor_on(
     fault = hass.states.get(unique_id(entity_registry, "binary_sensor", "wall_connector_fault"))
     assert fault.state == STATE_ON
     assert fault.attributes["fault_code"] == 11
-    assert fault.attributes["description"] == "Fault code 11"
+    assert fault.attributes["description"] == "Unknown fault (code 11), check the Tesla app"
     status = hass.states.get(unique_id(entity_registry, "sensor", "wall_connector_status"))
-    assert status.state == "Not plugged in; Fault code 11"
+    assert status.state == "Not plugged in; Unknown fault (code 11), check the Tesla app"
     assert hass.states.get(unique_id(entity_registry, "sensor", "wall_connector_fault_state")).state == "11"
 
 
@@ -337,3 +338,80 @@ async def test_session_energy_uses_the_charger_power(
     energy = hass.states.get(unique_id(entity_registry, "sensor", "wall_connector_session_energy"))
     # 6 kW for 15 minutes is 1.5 kWh.
     assert float(energy.state) == pytest.approx(1.5, abs=0.01)
+
+
+async def test_rate_limited_charger_honours_retry_after(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """A 429 with Retry-After pauses charger reads for that long, not for one poll."""
+    live = live_payload(state=1, vin=VIN, power=7200)
+    mock_energy(aioclient_mock, live=live, charger_status=429, charger_headers={"Retry-After": "7200"})
+    await setup_entry(hass, make_entry(token_ttl=LONG))
+    assert len(calls_to(aioclient_mock, CHARGER)) == 1
+    reads = 0
+    for _ in range(7):  # 105 minutes: still inside the two hours Tesla asked for
+        mock_energy(aioclient_mock, live=live, charger=charger_payload())
+        await tick(hass, freezer, 15)
+        reads += len(calls_to(aioclient_mock, CHARGER))
+    assert reads == 0
+    mock_energy(aioclient_mock, live=live, charger=charger_payload())
+    await tick(hass, freezer, 15)
+    await tick(hass, freezer, 15)
+    # Back-off over: an in-use connector is read on each poll again.
+    assert len(calls_to(aioclient_mock, CHARGER)) == 2
+
+
+async def test_rate_limited_charger_without_retry_after_waits_an_hour(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """A bare 429 on an in-use connector is not retried on every poll."""
+    live = live_payload(state=1, vin=VIN, power=7200)
+    mock_energy(aioclient_mock, live=live, charger_status=429)
+    await setup_entry(hass, make_entry(token_ttl=LONG))
+    assert len(calls_to(aioclient_mock, CHARGER)) == 1
+    reads = 0
+    for _ in range(3):  # 45 minutes
+        mock_energy(aioclient_mock, live=live, charger=charger_payload())
+        await tick(hass, freezer, 15)
+        reads += len(calls_to(aioclient_mock, CHARGER))
+    assert reads == 0
+    mock_energy(aioclient_mock, live=live, charger=charger_payload())
+    await tick(hass, freezer, 15)
+    await tick(hass, freezer, 15)
+    assert len(calls_to(aioclient_mock, CHARGER)) == 2
+
+
+async def test_charger_backoff_survives_a_restart(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, hass_storage
+) -> None:
+    """A saved back-off still in force is honoured after a restart; an expired one is not."""
+    for delta, expected in ((timedelta(minutes=40), 0), (timedelta(minutes=-5), 1)):
+        entry = make_entry()
+        key = f"{DOMAIN}.{entry.entry_id}.energy.{SITE}"
+        hass_storage[key] = {
+            "version": 1,
+            "key": key,
+            "data": {"wall_connectors": {}, "charger_retry_after": (dt_util.utcnow() + delta).isoformat()},
+        }
+        mock_energy(aioclient_mock, live=live_payload(state=1, vin=VIN, power=7200), charger=charger_payload())
+        await setup_entry(hass, entry)
+        assert len(calls_to(aioclient_mock, CHARGER)) == expected
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def test_charger_backoff_is_saved(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, hass_storage
+) -> None:
+    """The back-off from a 429 is written to the energy store."""
+    entry = make_entry()
+    mock_energy(
+        aioclient_mock,
+        live=live_payload(state=1, vin=VIN, power=7200),
+        charger_status=429,
+        charger_headers={"Retry-After": "600"},
+    )
+    await setup_entry(hass, entry)
+    saved = hass_storage[f"{DOMAIN}.{entry.entry_id}.energy.{SITE}"]["data"]
+    until = dt_util.parse_datetime(saved["charger_retry_after"])
+    assert timedelta(minutes=9) < until - dt_util.utcnow() <= timedelta(minutes=10)

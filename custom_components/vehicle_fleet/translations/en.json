@@ -54,7 +54,7 @@
           "commands_enabled": "Enable commands",
           "proxy_url": "Command proxy URL",
           "proxy_ca_cert": "Command proxy CA certificate path",
-          "cached_data": "Show last known values while the car sleeps",
+          "cached_data": "One cached read per sleep",
           "charger_live_status": "Read Wall Connector live status"
         },
         "data_description": {
@@ -63,7 +63,7 @@
           "commands_enabled": "Creates lock, climate, switch and button entities. Do not use them in automations.",
           "proxy_url": "Base URL of your tesla-http-proxy (https; plain http only on localhost). Required for commands.",
           "proxy_ca_cert": "Optional path to a CA certificate file that signed the proxy's TLS certificate.",
-          "cached_data": "Reads Tesla's last known copy of the car data (no location) once after the car goes away, then about every 6 hours at most (4 requests a day at most). Each request is billed by Tesla. Never wakes the car.",
+          "cached_data": "Reads Tesla's last known copy of the car data (no location) once per sleep, on the first poll after the car goes away (typically 1 to 3 requests a day). Each request is billed by Tesla. Never wakes the car. Off: no cached read, and the data-as-of entities still work from the last live read, at no cost.",
           "charger_live_status": "While a Wall Connector is plugged in, charging or faulted, reads its live status on every energy poll (one billed data request per site); when all are idle, at most once an hour."
         }
       }
@@ -304,6 +304,9 @@
       },
       "vehicle_state_is_user_present": {
         "name": "User present"
+      },
+      "vehicle_state_service_mode": {
+        "name": "Service mode"
       },
       "is_cached": {
         "name": "Showing cached values"

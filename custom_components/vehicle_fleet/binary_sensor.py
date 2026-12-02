@@ -77,6 +77,12 @@ DESCRIPTIONS: tuple[VehicleFleetBinaryDescription, ...] = (
         key="vehicle_state_is_user_present",
         device_class=BinarySensorDeviceClass.PRESENCE,
     ),
+    # Tesla's service mode flag (vehicle_state.service_mode). Filled from live data
+    # and from the one cached read per sleep; reading it never wakes the car.
+    VehicleFleetBinaryDescription(
+        key="vehicle_state_service_mode",
+        is_on=lambda v: v is True,
+    ),
     # On while the car is not online, so every value shown is a last known one
     # (Tesla's cached copy, or what the last live read left).
     VehicleFleetBinaryDescription(
@@ -136,7 +142,10 @@ class VehicleFleetBinarySensor(VehicleFleetEntity, BinarySensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Where the shown values came from, for the cached-data flag."""
+        """Where the shown values came from (cached-data flag), or service mode plus."""
+        if self.key == "vehicle_state_service_mode":
+            plus = self.get("vehicle_state_service_mode_plus")
+            return {"service_mode_plus": plus} if isinstance(plus, bool) else None
         if self.key != "is_cached":
             return None
         as_of = self.coordinator.data_as_of

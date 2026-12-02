@@ -60,15 +60,16 @@ MAX_SCAN_INTERVAL_MIN: Final = 1440
 HTTP_TIMEOUT: Final = timedelta(seconds=30)
 
 # vehicle_data_cached (Tesla's last-known copy; never wakes the car). One billed
-# "data" request each. Fetched once after the car stops being online, then at
-# most every CACHED_MIN_GAP, and at least every CACHED_REFRESH_INTERVAL while the
-# car stays away. Never fetched while the car is online.
-CACHED_REFRESH_INTERVAL: Final = timedelta(hours=6)
+# "data" request, made at most once per sleep: on the first poll after the car
+# goes away, and again only after the car has been seen online (live) once more.
+# A car that flaps awake and away is held to one read per CACHED_MIN_GAP.
 CACHED_MIN_GAP: Final = timedelta(hours=1)
 # charger_live_status (Wall Connectors): one extra billed "data" request per
 # energy site per poll while a connector is in use or in a fault state. While
 # every connector is idle it is read at most this often.
 CHARGER_IDLE_INTERVAL: Final = timedelta(hours=1)
+# A 429 with Retry-After is honoured up to this long (seconds), saved across restarts.
+CHARGER_MAX_BACKOFF_S: Final = 24 * 3600
 
 STATE_ONLINE: Final = "online"
 STATE_ASLEEP: Final = "asleep"

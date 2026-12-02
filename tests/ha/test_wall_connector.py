@@ -99,6 +99,7 @@ def mock_energy(
     products_status: int = 200,
     charger: dict[str, Any] | None = None,
     charger_status: int = 404,
+    charger_headers: dict[str, str] | None = None,
 ) -> None:
     """Vehicle list plus one energy site and a live_status payload."""
     aioclient_mock.clear_requests()
@@ -117,7 +118,9 @@ def mock_energy(
     if charger is not None:
         aioclient_mock.get(CHARGER_URL, json={"response": charger})
     else:
-        aioclient_mock.get(CHARGER_URL, status=charger_status, json={"error": "not found"})
+        aioclient_mock.get(
+            CHARGER_URL, status=charger_status, json={"error": "not found"}, headers=charger_headers
+        )
     if live_status != 200:
         aioclient_mock.get(
             LIVE_URL, status=live_status, json={"error": "unauthorized_missing_scopes"}

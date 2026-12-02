@@ -17,6 +17,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClien
 from custom_components.vehicle_fleet.const import DOMAIN
 
 from .conftest import (
+    VEHICLE_DATA,
     VEHICLE_DATA_CACHED_URL,
     VIN,
     calls_to,
@@ -139,24 +140,76 @@ async def test_option_off_never_reads_cached(
     assert hass.states.get(IS_CACHED).state == STATE_ON
 
 
-async def test_cached_read_schedule(
+async def test_cached_read_is_once_per_sleep_with_no_timed_repeats(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Once at sleep, then not inside the long interval, then again after it."""
+    """One read at the start of a sleep; none for days after; one more only after a live read."""
     mock_fleet(aioclient_mock, "asleep", cached=cached_payload(ms_ago(10)))
     await setup_entry(hass, make_entry(token_ttl=LONG))
     assert len(calls_to(aioclient_mock, CACHED)) == 1
 
-    # 15-minute polls for five hours: no further cached reads.
-    for _ in range(20):
+    # 15-minute polls for three days: no further cached reads (no 6-hour repeat).
+    for _ in range(3 * 96):
+        await tick(hass, freezer, 15)
+    assert len(calls_to(aioclient_mock, CACHED)) == 1
+    assert calls_to(aioclient_mock, "/vehicle_data") == []
+
+    # Seen awake (live) again, then away again: exactly one more.
+    mock_fleet(aioclient_mock, "online")
+    await tick(hass, freezer, 15)
+    mock_fleet(aioclient_mock, "asleep", cached=cached_payload(ms_ago(-1)))
+    await tick(hass, freezer, 15)
+    assert len(calls_to(aioclient_mock, CACHED)) == 1
+    for _ in range(8 * 4):
         await tick(hass, freezer, 15)
     assert len(calls_to(aioclient_mock, CACHED)) == 1
 
-    # Past six hours since the first read: exactly one more.
-    for _ in range(4):
-        await tick(hass, freezer, 15)
-    assert len(calls_to(aioclient_mock, CACHED)) == 2
+
+async def test_restart_while_asleep_does_not_read_again(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, hass_storage
+) -> None:
+    """The marker is saved: a restart in the same sleep makes no second paid read."""
+    entry = make_entry()
+    key = f"{DOMAIN}.{entry.entry_id}.{VIN[-6:]}"
+    now = dt_util.utcnow()
+    hass_storage[key] = {
+        "version": 1,
+        "key": key,
+        "data": {
+            "charge_state_battery_level": 55,
+            "data_updated": (now - timedelta(hours=9)).isoformat(),
+            "cached_fetched_at": (now - timedelta(hours=8)).isoformat(),
+        },
+    }
+    mock_fleet(aioclient_mock, "asleep", cached=cached_payload(ms_ago(10)))
+    await setup_entry(hass, entry)
+    assert calls_to(aioclient_mock, CACHED) == []
+    assert hass.states.get(BATTERY).state == "55"
+
+
+async def test_free_mode_shows_asleep_values_from_the_last_live_read(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """Option off: no paid read ever, yet as-of and the cached flag work from live data."""
+    mock_fleet(aioclient_mock, "online")
+    await setup_entry(hass, make_entry({"cached_data": False}, LONG))
+    live_as_of = hass.states.get(AS_OF).state
+    assert hass.states.get(IS_CACHED).state == STATE_OFF
+
+    mock_fleet(aioclient_mock, "asleep", cached=cached_payload(ms_ago(-5), battery=1))
+    await tick(hass, freezer, 16)
+    await tick(hass, freezer, 60 * 7)
+    assert calls_to(aioclient_mock, CACHED) == []
     assert calls_to(aioclient_mock, "/vehicle_data") == []
+    assert hass.states.get("sensor.example_car_vehicle_state").state == "asleep"
+    assert hass.states.get(BATTERY).state == "77"
+    flag = hass.states.get(IS_CACHED)
+    assert flag.state == STATE_ON
+    assert flag.attributes["data_source"] == "stored"
+    as_of = hass.states.get(AS_OF)
+    assert as_of.state == live_as_of
+    assert as_of.attributes["is_cached"] is True
+    assert as_of.attributes["cached_data_reads_since_start"] == 0
 
 
 async def test_cached_read_after_a_live_read_once_the_car_goes_away(
@@ -189,7 +242,7 @@ async def test_cached_read_after_a_live_read_once_the_car_goes_away(
     await tick(hass, freezer, 16)
     assert len(calls_to(aioclient_mock, CACHED)) == 1
 
-    # Online again, then away again after more than the minimum gap: one more read.
+    # Online again, then away again: one more read.
     mock_fleet(aioclient_mock, "online")
     await tick(hass, freezer, 16)
     assert hass.states.get(IS_CACHED).state == STATE_OFF
@@ -218,11 +271,10 @@ async def test_flapping_is_held_to_the_minimum_gap(
         reads += len(calls_to(aioclient_mock, CACHED))
     # 42 minutes in: still inside the one-hour gap, so only the first read happened.
     assert reads == 1
-    # An hour after the first read, and a live read since: one more.
-    mock_fleet(aioclient_mock, "online")
-    await tick(hass, freezer, 10)
-    mock_fleet(aioclient_mock, "asleep", cached=cached_payload(ms_ago(-1)))
-    await tick(hass, freezer, 10)
+    # Past the gap while still asleep, after a live read: the one deferred read, once.
+    await tick(hass, freezer, 30)
+    assert len(calls_to(aioclient_mock, CACHED)) == 1
+    await tick(hass, freezer, 30)
     assert len(calls_to(aioclient_mock, CACHED)) == 1
 
 
@@ -356,3 +408,53 @@ async def test_options_flow_has_the_new_switches_default_on(hass: HomeAssistant)
     assert result["type"] == "create_entry"
     assert entry.options["cached_data"] is False
     assert entry.options["charger_live_status"] is False
+
+
+SERVICE = "binary_sensor.example_car_service_mode"
+
+
+def with_service_mode(payload: dict[str, Any], mode: bool, plus: bool | None = None) -> dict[str, Any]:
+    """Add service_mode (and service_mode_plus) to the vehicle_state block."""
+    block = dict(payload["vehicle_state"], service_mode=mode)
+    if plus is not None:
+        block["service_mode_plus"] = plus
+    return {**payload, "vehicle_state": block}
+
+
+async def test_service_mode_from_the_cached_read_without_waking_the_car(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Asleep in the workshop: the flag comes from the one cached read; nothing wakes the car."""
+    mock_fleet(
+        aioclient_mock,
+        "asleep",
+        cached=with_service_mode(cached_payload(ms_ago(30)), True, plus=False),
+    )
+    await setup_entry(hass, make_entry())
+    state = hass.states.get(SERVICE)
+    assert state.state == STATE_ON
+    assert state.attributes["service_mode_plus"] is False
+    assert calls_to(aioclient_mock, "/vehicle_data") == []
+    assert calls_to(aioclient_mock, "/wake_up", "post") == []
+    assert not any(c[0].lower() != "get" for c in aioclient_mock.mock_calls)
+
+
+async def test_service_mode_from_live_data_and_off_without_plus(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Live read: the flag follows vehicle_state.service_mode; no plus attribute when absent."""
+    data = {**VEHICLE_DATA, "vehicle_state": {**VEHICLE_DATA["vehicle_state"], "service_mode": False}}
+    mock_fleet(aioclient_mock, "online", data=data)
+    await setup_entry(hass, make_entry())
+    state = hass.states.get(SERVICE)
+    assert state.state == STATE_OFF
+    assert "service_mode_plus" not in state.attributes
+
+
+async def test_service_mode_unknown_when_the_car_never_reports_it(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """No field, no guess."""
+    mock_fleet(aioclient_mock, "online")
+    await setup_entry(hass, make_entry())
+    assert hass.states.get(SERVICE).state == STATE_UNKNOWN
