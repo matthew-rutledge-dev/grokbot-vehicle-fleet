@@ -76,6 +76,8 @@ CHARGER_MAX_BACKOFF_S: Final = 24 * 3600
 # limits apply to every back-off that honours Retry-After.
 RETRY_AFTER_MIN_S: Final = 60
 RETRY_AFTER_MAX_S: Final = 24 * 3600
+# A Retry-After in seconds with more digits than this is treated as the maximum.
+RETRY_AFTER_MAX_DIGITS: Final = 9
 
 # Charging history (dx/charging/history): one read per day per car, plus one read
 # a little after the car unplugs. Never per query, never per dashboard view.
