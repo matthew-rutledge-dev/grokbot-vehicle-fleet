@@ -398,6 +398,8 @@ python -m pytest     # tests/ha: config flow, asleep/online gating, read-only ga
 
 CI also runs these tests, `hassfest` and HACS validation.
 
+**Docs and dashboards:** when you add, rename or remove an entity, update the example dashboards in `docs/examples/` (or add the entity to `KNOWN_DASHBOARD_GAPS` in `tests/ha/test_docs_sync.py` with a reason) and the entity list in `docs/HOME-ASSISTANT.md`. `tests/ha/test_docs_sync.py` fails when they drift.
+
 ## Dependency policy
 
 - Use the latest versions of dependencies, GitHub Actions and runtimes.

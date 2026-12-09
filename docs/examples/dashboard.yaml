@@ -69,6 +69,48 @@ sections:
             entity_id: button.example_car_homelink
           confirmation:
             text: Open/close the garage door via the car?
+  # Charging history (0.9.4, option on by default): Tesla's own history of public
+  # and Supercharger sessions. One bar per session in a Markdown card, plus tiles
+  # for the newest session and for when the history was last read.
+  - type: grid
+    cards:
+      - type: markdown
+        title: Recent charge sessions
+        content: |-
+          {% set sessions = (state_attr('sensor.example_car_last_charge_session', 'sessions') or [])[:8] %}
+          {% set values = sessions | map(attribute='energy_kwh') | reject('none') | list %}
+          {% set top = values | max if values else 0 %}
+          {% for s in sessions %}
+          {%- set kwh = s.energy_kwh or 0 -%}
+          {%- set filled = ((kwh / top * 12) | round(0, 'floor') | int) if top > 0 else 0 -%}
+          {{ as_timestamp(s.started) | timestamp_custom('%b %d') }}: {{ '█' * filled }}{{ '░' * (12 - filled) }} {{ kwh }} kWh{% if s.cost is not none %}, {{ s.cost }} {{ s.currency }}{% endif %}
+
+          {% else %}
+          No public or Supercharger sessions read yet.
+          {% endfor %}
+      - type: tile
+        entity: sensor.example_car_last_charge_session
+        name: Last charge session
+        tap_action:
+          action: more-info
+      - type: tile
+        entity: sensor.example_car_charging_history_updated
+        name: History read
+  # Other read-only sensors and binary sensors. Odometer, connectivity status,
+  # service mode, cached-values flag and data as of.
+  - type: grid
+    cards:
+      - type: tile
+        entity: sensor.example_car_odometer
+      - type: tile
+        entity: binary_sensor.example_car_status
+        name: Connectivity
+      - type: tile
+        entity: binary_sensor.example_car_service_mode
+      - type: tile
+        entity: binary_sensor.example_car_showing_cached_values
+      - type: tile
+        entity: sensor.example_car_data_as_of
   # 0.8.6 command entities (commands enabled). Seat and steering wheel heat only
   # work with climate on; the integration refuses them while climate is off.
   # Fart and keyless driving are not entities (not supported).
