@@ -53,11 +53,14 @@ def parse_retry_after(value: str | None, now: datetime | None = None) -> int | N
         return None
     value = value.strip()
     if value.isascii() and value.isdigit():
-        # Python refuses to convert very long digit strings (ValueError), and a
-        # value this long is far above any clamp: treat it as the 24-hour maximum.
-        if len(value) > RETRY_AFTER_MAX_DIGITS:
+        # Compare by significant digits: leading zeros do not make a value long
+        # ("0000000120" is 120). Python refuses to convert very long digit strings
+        # (ValueError), and a value with more than 9 significant digits is far above
+        # any clamp: treat it as the 24-hour maximum.
+        digits = value.lstrip("0")
+        if len(digits) > RETRY_AFTER_MAX_DIGITS:
             return RETRY_AFTER_MAX_S
-        return int(value)
+        return int(digits) if digits else 0
     try:
         when = parsedate_to_datetime(value)
     except (TypeError, ValueError, IndexError, OverflowError):

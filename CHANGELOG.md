@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.6
+
+Home Assistant follow-ups to the 0.9.5 charging history and `Retry-After` fixes. No new entities, no MCP tool changes, no command tools, no wakes.
+
+Home Assistant:
+- **Second unplug during a read.** If an unplug was already pending and another arrived while a read was in flight, the second one did not advance the unplug counter, so the finished read cleared it. Every unplug now advances the counter, including one that finds another pending, so it keeps its own read.
+- **`Retry-After` with leading zeros.** A digit string of 10 or more characters was treated as the 24-hour maximum even when leading zeros made the value small (`0000000120` is 120 seconds). Leading zeros are now ignored and only the significant digits are counted.
+- **Tests.** The two unplug tests now hold the history read open with a gate, so the read is really in flight when the unplug arrives; they failed before when the fix was reverted. New tests cover a second unplug during a read and leading-zero `Retry-After` values.
+
 ## 0.9.5
 
 Home Assistant follow-ups to the 0.9.4 charging history and `Retry-After` changes (no new entities, no wakes), plus the MCP Parental Controls commands.

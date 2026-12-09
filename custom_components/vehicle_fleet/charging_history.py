@@ -390,9 +390,14 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _schedule_unplug(self) -> None:
         """Ask for one read a little after the car unplugged (no extra reads on a flap)."""
-        if self.disabled or self._unplug_due is not None:
+        if self.disabled:
             return
+        # Counted even when an unplug is already pending: a second unplug that
+        # arrives while a read is in flight must not be lost when that read
+        # finishes (it only clears an unplug it started after).
         self._unplug_seq += 1
+        if self._unplug_due is not None:
+            return
         self._unplug_due = dt_util.utcnow() + HISTORY_UNPLUG_DELAY
         self.hass.async_create_task(self._async_save())
         if self._cancel_timer is not None:

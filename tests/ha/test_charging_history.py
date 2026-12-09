@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import asyncio
 
+from yarl import URL
+
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
-from aiohttp import web
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant_custom_component.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 
 from custom_components.vehicle_fleet.api import parse_retry_after
 from custom_components.vehicle_fleet.charging_history import (
@@ -26,7 +30,7 @@ from custom_components.vehicle_fleet.charging_history import (
 from custom_components.vehicle_fleet.const import DOMAIN, EVENT_WALL_CONNECTOR_SESSION
 from custom_components.vehicle_fleet.sensor import LastChargeSessionSensor
 
-from .conftest import BASE, VIN, calls_to, make_entry, mock_fleet, setup_entry
+from .conftest import BASE, HISTORY_URL, VIN, calls_to, make_entry, mock_fleet, setup_entry
 
 LAST = "sensor.example_car_last_charge_session"
 UPDATED = "sensor.example_car_charging_history_updated"
@@ -543,42 +547,115 @@ async def test_failed_attempt_time_survives_a_restart(
     assert len(history_calls(aioclient_mock)) == 1
 
 
+class GatedHistory:
+    """A history endpoint that holds its answer until the test releases it.
+
+    ``entered`` is set once the request has reached the endpoint, so a test can
+    fire an unplug while the read is really in flight. Called as
+    ``(method, url, data)`` by the aiohttp mocker.
+    """
+
+    def __init__(self, records: list[Any]) -> None:
+        """Initialize with the records to return once released."""
+        self.records = records
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+        self.calls = 0
+
+    async def __call__(self, _method: str, _url: Any, _data: Any) -> AiohttpClientMockResponse:
+        """Hold the response until released."""
+        self.calls += 1
+        self.entered.set()
+        await self.release.wait()
+        return AiohttpClientMockResponse(
+            "get", URL(HISTORY_URL), json={"response": {"data": self.records}}
+        )
+
+
+def unplug(hass: HomeAssistant) -> None:
+    """Fire the Wall Connector unplug event for the test car."""
+    hass.bus.async_fire(EVENT_WALL_CONNECTOR_SESSION, {"event": "unplugged", "vin": VIN})
+
+
+async def start_gated_daily_read(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> tuple[Any, GatedHistory]:
+    """Set up, let the setup read succeed, then start the next daily read and hold it open."""
+    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
+    entry = make_entry(token_ttl=LONG)
+    await setup_entry(hass, entry)
+    history = entry.runtime_data.vehicles[0].history
+    assert len(history_calls(aioclient_mock)) == 1
+
+    gate = GatedHistory([record(5), record(6)])
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=gate)
+    # Wait for the daily read (24 h after the setup read) to reach the endpoint.
+    for _ in range(120):
+        if gate.entered.is_set():
+            break
+        await tick(hass, freezer, 0.25)
+    assert gate.entered.is_set(), "the daily read never reached the endpoint"
+    assert gate.calls == 1
+    assert len(history_calls(aioclient_mock)) == 1  # in flight, no answer yet
+    return history, gate
+
+
 async def test_unplug_during_a_read_is_not_lost(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
 ) -> None:
     """An unplug that arrives while a read is in flight still gets its own read later."""
-    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
-    await setup_entry(hass, make_entry(token_ttl=LONG))
-    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
-    await tick(hass, freezer, 25)  # the daily read happens in here
-    assert len(history_calls(aioclient_mock)) == 1
+    history, gate = await start_gated_daily_read(hass, aioclient_mock, freezer)
 
-    # Now a read that is still waiting for Tesla's answer when the car unplugs.
-    gate = asyncio.Event()
-
-    async def slow(_request):
-        await gate.wait()
-        return web.json_response({"response": {"data": [record(5)]}})
-
-    mock_fleet(aioclient_mock, "asleep")
-    aioclient_mock.get(f"{BASE}/api/1/dx/charging/history", side_effect=slow)
-    history = None
-    for vehicle in hass.config_entries.async_entries(DOMAIN)[0].runtime_data.vehicles:
-        history = vehicle.history
-    await tick(hass, freezer, 24.5)
-    assert len(history_calls(aioclient_mock)) == 1  # in flight
-
-    hass.bus.async_fire(EVENT_WALL_CONNECTOR_SESSION, {"event": "unplugged", "vin": VIN})
+    unplug(hass)
     await hass.async_block_till_done()
     assert history.unplug_pending is True
-    gate.set()
+
+    gate.release.set()
     await hass.async_block_till_done()
     assert history.unplug_pending is True  # the finished read did not clear it
 
     # It is read once the unplug delay and the 15-minute gap are over.
-    mock_fleet(aioclient_mock, "asleep", history=[record(5), record(6)])
     await tick(hass, freezer, 1.25)
-    assert len(history_calls(aioclient_mock)) == 1
+    assert gate.calls == 2
+    assert history.unplug_pending is False
+
+
+async def test_second_unplug_during_a_read_with_one_already_pending_is_not_lost(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """An unplug is pending before the read starts, and another arrives while it is in flight.
+
+    The read covers the first unplug but not the second, so the second must stay
+    pending when the read finishes.
+    """
+    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
+    entry = make_entry(token_ttl=LONG)
+    await setup_entry(hass, entry)
+    history = entry.runtime_data.vehicles[0].history
+
+    # First unplug: pending, and read about 10 minutes later. Hold that read open.
+    unplug(hass)
+    await hass.async_block_till_done()
+    assert history.unplug_pending is True
+    gate = GatedHistory([record(5), record(6)])
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=gate)
+    for _ in range(40):
+        if gate.entered.is_set():
+            break
+        await tick(hass, freezer, 0.05)
+    assert gate.entered.is_set(), "the unplug read never reached the endpoint"
+    assert gate.calls == 1
+
+    # Second unplug while the read is in flight (the first is still pending).
+    unplug(hass)
+    await hass.async_block_till_done()
+
+    gate.release.set()
+    await hass.async_block_till_done()
+    assert history.unplug_pending is True  # the second unplug is still to be read
+
+    await tick(hass, freezer, 1.25)
+    assert gate.calls == 2
     assert history.unplug_pending is False
 
 
@@ -590,19 +667,38 @@ async def test_unplug_before_a_read_is_cleared_by_it(
     entry = make_entry(token_ttl=LONG)
     await setup_entry(hass, entry)
     history = entry.runtime_data.vehicles[0].history
-    hass.bus.async_fire(EVENT_WALL_CONNECTOR_SESSION, {"event": "unplugged", "vin": VIN})
+
+    unplug(hass)
     await hass.async_block_till_done()
     assert history.unplug_pending is True
-    await tick(hass, freezer, 1.25)
-    assert len(history_calls(aioclient_mock)) == 2  # setup read, then the unplug read
-    assert history.unplug_pending is False
+
+    gate = GatedHistory([record(5), record(6)])
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=gate)
+    for _ in range(40):
+        if gate.entered.is_set():
+            break
+        await tick(hass, freezer, 0.05)
+    assert gate.entered.is_set(), "the unplug read never reached the endpoint"
+    gate.release.set()
+    await hass.async_block_till_done()
+    assert gate.calls == 1
+    assert history.unplug_pending is False  # covered by the read
     await tick(hass, freezer, 3)
-    assert len(history_calls(aioclient_mock)) == 2  # no extra read
+    assert gate.calls == 1  # no extra read
 
 
 def test_parse_retry_after_huge_digit_string_is_the_max() -> None:
     """A digit string longer than 9 digits is the 24-hour maximum, and never raises."""
     assert parse_retry_after("999999999") == 999999999  # 9 digits: returned as sent
     assert parse_retry_after("1000000000") == 24 * 3600
-    assert parse_retry_after("0" * 5000) == 24 * 3600
+    assert parse_retry_after("0" * 5000) == 0  # all zeros is zero, not a long value
     assert parse_retry_after("9" * 5000) == 24 * 3600
+
+
+def test_parse_retry_after_leading_zeros_do_not_make_a_value_long() -> None:
+    """Leading zeros are not significant: the value decides, not the length of the string."""
+    assert parse_retry_after("0000000120") == 120
+    assert parse_retry_after("0" * 20 + "60") == 60
+    assert parse_retry_after("0" * 5000 + "5") == 5
+    assert parse_retry_after("0" * 10 + "999999999") == 999999999  # 9 significant digits
+    assert parse_retry_after("0" * 10 + "1000000000") == 24 * 3600  # 10 significant digits
