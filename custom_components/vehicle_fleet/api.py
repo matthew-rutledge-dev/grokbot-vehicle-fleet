@@ -8,6 +8,7 @@ Fleet API and is only reachable from a user-pressed button.
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 import ssl
 from collections.abc import Awaitable, Callable
@@ -69,6 +70,21 @@ def parse_retry_after(value: str | None, now: datetime | None = None) -> int | N
         when = when.replace(tzinfo=UTC)
     seconds = (when - (now or datetime.now(UTC))).total_seconds()
     return int(min(max(seconds, RETRY_AFTER_MIN_S), RETRY_AFTER_MAX_S))
+
+
+ERROR_EXCERPT_CHARS = 200
+
+
+def error_excerpt(raw: str | None, limit: int = ERROR_EXCERPT_CHARS) -> str:
+    """A short single-line excerpt of an error body (not yet sanitised)."""
+    if not raw:
+        return ""
+    text = " ".join(raw.split())
+    return text if len(text) <= limit else text[: limit - 1] + "\u2026"
+
+
+def _with_excerpt(message: str, excerpt: str) -> str:
+    return f"{message}: {excerpt}" if excerpt else message
 
 
 class FleetError(Exception):
@@ -249,9 +265,14 @@ class FleetClient:
             async with self._session.request("GET", url, **kwargs) as resp:
                 self._count(category, resp.status)
                 counted = True
+                # Read the text so a non-JSON error body (plain text, HTML) is kept too.
                 try:
-                    body = await resp.json(content_type=None)
-                except (ValueError, aiohttp.ContentTypeError):
+                    raw = await resp.text()
+                except (aiohttp.ClientError, UnicodeDecodeError):
+                    raw = ""
+                try:
+                    body = json.loads(raw) if raw else None
+                except ValueError:
                     body = None
                 status = resp.status
                 retry_after = resp.headers.get("Retry-After")
@@ -259,17 +280,23 @@ class FleetClient:
             if not counted:
                 self._count(category, None)
             raise FleetError("network", f"request failed: {type(err).__name__}") from err
+        # Tesla's own error text, short (about 200 characters). The history reader
+        # sanitises it before logging or showing it.
+        excerpt = error_excerpt(raw) if status >= 400 else ""
         if status == 401:
-            raise FleetAuthError("unauthorized", "token rejected", status)
+            raise FleetAuthError("unauthorized", _with_excerpt("token rejected", excerpt), status)
         if status == 408:
-            raise FleetVehicleOffline("vehicle_offline", "vehicle is offline or asleep", status)
+            raise FleetVehicleOffline(
+                "vehicle_offline", _with_excerpt("vehicle is offline or asleep", excerpt), status
+            )
         if status == 429:
-            raise FleetRateLimited("rate limited", parse_retry_after(retry_after))
+            raise FleetRateLimited(
+                _with_excerpt("rate limited", excerpt), parse_retry_after(retry_after)
+            )
         if status >= 400:
-            msg = ""
-            if isinstance(body, dict):
-                msg = str(body.get("error") or body.get("error_description") or "")
-            raise FleetError("http_error", f"HTTP {status} {msg}".strip(), status)
+            raise FleetError(
+                "http_error", f"HTTP {status}: {excerpt}" if excerpt else f"HTTP {status}", status
+            )
         return status, body
 
     # Reads -----------------------------------------------------------------
@@ -352,15 +379,11 @@ class FleetClient:
         ``{"response": {"data": [...]}}``); ``extract_history_records`` in
         ``charging_history.py`` finds the list of sessions in it.
         """
-        q = urlencode(
-            {
-                "vin": vin,
-                "pageNo": 1,
-                "pageSize": page_size,
-                "sortBy": "chargeStartDateTime",
-                "sortOrder": "DESC",
-            }
-        )
+        # Only the parameters Tesla's docs list without ambiguity: the VIN filter and
+        # the page. ``sortBy`` has no documented list of allowed values, and Tesla's
+        # own app uses other sort names ("start_datetime"), so it is left out and the
+        # sessions are sorted newest first on our side (shape_sessions).
+        q = urlencode({"vin": vin, "pageNo": 1, "pageSize": page_size})
         _status, body = await self._get_envelope(
             f"{self.base_url}/api/1/dx/charging/history?{q}", CATEGORY_DATA
         )

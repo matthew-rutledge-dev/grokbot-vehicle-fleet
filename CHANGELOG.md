@@ -1,11 +1,24 @@
 # Changelog
 
+## 0.9.8
+
+Home Assistant follow-ups to the 0.9.7 charging-history review and the live `HTTP 400` on the first charging-history read. No new entities, no MCP tool changes, no command tools, no wakes.
+
+Home Assistant:
+- **Charging-history request.** The first scheduled read on 0.9.6 failed with `HTTP 400`. Tesla's docs list `vin`, `startTime`, `endTime`, `pageNo`, `pageSize`, `sortBy` and `sortOrder` as optional and give no allowed values for `sortBy`; Tesla's own app sorts by `start_datetime`, and other Fleet API clients leave `sortBy` out. The request no longer sends `sortBy=chargeStartDateTime` or `sortOrder`; it sends only `vin`, `pageNo=1` and `pageSize=20`. The sessions are sorted newest first on our side, as before.
+- **Tesla's error body is logged.** On a non-2xx answer, a short excerpt of Tesla's error body (about 200 characters, sanitised) is added to the warning and to `last_error`, for example `FleetError: HTTP 400: {"error":"..."}`. Before, `last_error` was only `FleetError: HTTP 400`.
+- **No hourly retry after a 4xx.** A 4xx other than 401 and 429 (a 400, say) will not fix itself, so the next scheduled read is the normal daily one (24 hours later) instead of an hour later. An unplug still gets its own read. The deferral is saved across restarts. 5xx and network errors still retry in an hour.
+- **Attempts counted.** New `attempts_since_start` attribute on `sensor.<car>_charging_history_updated`, next to `reads_since_start`, which counts answered reads only.
+- **`sessions_skipped` no longer goes stale.** It is set to 0 on a 404 and when every session is readable, and to the number of sessions when none of them is readable.
+- **Sanitiser.** A bare `token:` followed by a plain word is left alone (`Invalid token: expired` stays readable). `token=...` and `access_token`, `refresh_token`, `id_token` and `api_token` pairs are still redacted, as is a bare `token:` followed by a token-like value.
+- **CHANGELOG.** The 0.9.7 wording is corrected: on an unrecognised answer, `last_error` is replaced with `unrecognised response shape`, not kept.
+
 ## 0.9.7
 
 Home Assistant follow-ups to the 0.9.6 charging-history diagnostics. No new entities, no MCP tool changes, no command tools, no wakes.
 
 Home Assistant:
-- **Unrecognised answers are errors.** A dict with no list of sessions under a known key (a list under an unknown key, `{"response": null}`, a 200 error body) was treated as an empty history: `no_data`, the saved sessions wiped, `last_error` cleared and the next read a day away. It is now `error` with the reason `unrecognised response shape`, the previous sessions and any earlier `last_error` are kept (or the reason is set), and it is retried in an hour. A genuinely empty known list (`{"response": {"data": []}}`) is still `no_data`.
+- **Unrecognised answers are errors.** A dict with no list of sessions under a known key (a list under an unknown key, `{"response": null}`, a 200 error body) was treated as an empty history: `no_data`, the saved sessions wiped, `last_error` cleared and the next read a day away. It is now `error` with the reason `unrecognised response shape`, the previous sessions are kept, `last_error` is replaced with `unrecognised response shape` (plus the shape), and it is retried in an hour. A genuinely empty known list (`{"response": {"data": []}}`) is still `no_data`.
 - **Skipped sessions are counted.** A mixed list dropped sessions with no readable start time and still reported `ok`. The number dropped is now the `sessions_skipped` attribute of `sensor.<car>_charging_history_updated`, a warning is logged with a sanitised reason, and `last_error` says how many of how many were skipped.
 - **Sanitiser.** The VIN pattern is case-insensitive; `access_token=`, `refresh_token=`, `id_token=` and similar key/value pairs and JWT-like strings are redacted; scheme-less `host.tld/path` URLs are redacted; the unrecognised-shape warning goes through the sanitiser; a restored `last_error` is sanitised again.
 - **401.** The reason of a 401 on the history read is saved before the auth failure is raised, so it survives a restart.

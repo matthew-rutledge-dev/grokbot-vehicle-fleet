@@ -145,7 +145,8 @@ async def test_setup_reads_once_and_shows_summary(
     query = calls[0][1].query
     assert query["vin"] == VIN
     assert query["pageSize"] == "20" and query["pageNo"] == "1"
-    assert query["sortOrder"] == "DESC"
+    # Only the documented, unambiguous parameters: no sortBy/sortOrder (0.9.8).
+    assert set(query) == {"vin", "pageNo", "pageSize"}
     assert no_writes(aioclient_mock)
 
     state = hass.states.get(LAST)
@@ -1057,3 +1058,178 @@ async def test_401_reason_is_saved_before_raising(
     key = f"{DOMAIN}.{entry.entry_id}.history.{VIN[-6:]}"
     saved = hass_storage.get(key, {}).get("data", {})
     assert saved.get("last_error") is not None and "401" in saved["last_error"]
+
+
+# Live HTTP 400 and review nits for 0.9.8 ---------------------------------------
+
+
+def test_request_sends_only_documented_parameters() -> None:
+    """No sortBy/sortOrder: Tesla documents no allowed sortBy values."""
+    import inspect
+
+    from custom_components.vehicle_fleet import api
+
+    src = inspect.getsource(api.FleetClient.charging_history)
+    code = "\n".join(line for line in src.splitlines() if not line.strip().startswith("#"))
+    code = code.split('"""', 2)[-1]  # drop the docstring
+    assert "sortBy" not in code and "sortOrder" not in code
+
+
+async def _history_text(status: int, text: str, content_type: str = "application/json"):
+    async def answer(_method, _url, _data):
+        return AiohttpClientMockResponse(
+            "get", URL(HISTORY_URL), status=status, text=text,
+            headers={"Content-Type": content_type},
+        )
+
+    return answer
+
+
+async def test_error_body_excerpt_is_logged_and_in_last_error(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog
+) -> None:
+    """A 400 with Tesla's JSON error body: the body shows up, sanitised, in the log and last_error."""
+    caplog.set_level(logging.WARNING, logger="custom_components.vehicle_fleet")
+    body = (
+        '{"response":null,"error":"invalid_field","error_description":"sortBy chargeStartDateTime '
+        'is not supported for 5YJ000000EXAMPLE1"}'
+    )
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=await _history_text(400, body))
+    await setup_entry(hass, make_entry())
+    updated = hass.states.get(UPDATED)
+    err = updated.attributes["last_error"]
+    assert err.startswith("FleetError: HTTP 400: ")
+    assert "invalid_field" in err and "sortBy chargeStartDateTime" in err
+    assert "5YJ000000EXAMPLE1" not in err and "<vin>" in err
+    assert any(
+        "Charging history read failed" in r.getMessage() and "invalid_field" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+async def test_plain_text_error_body_is_kept_and_bounded(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A non-JSON error body is kept too, cut to about 200 characters."""
+    text = "Bad Request: " + "x" * 600
+    mock_fleet(
+        aioclient_mock, "asleep",
+        history_side_effect=await _history_text(400, text, "text/plain"),
+    )
+    await setup_entry(hass, make_entry())
+    err = hass.states.get(UPDATED).attributes["last_error"]
+    assert "Bad Request: xxx" in err
+    assert len(err) <= MAX_REASON
+    assert len(err) > 200
+
+
+async def test_400_waits_for_the_daily_schedule_but_allows_unplug(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict,
+) -> None:
+    """A 400 is not retried every hour (billed); the next scheduled read is a day later, an unplug still reads."""
+    mock_fleet(aioclient_mock, "asleep", history_status=400)
+    entry = make_entry(token_ttl=LONG)
+    await setup_entry(hass, entry)
+    assert len(history_calls(aioclient_mock)) == 1
+    history = entry.runtime_data.vehicles[0].history
+    assert history.status == "error"
+    n = len(history_calls(aioclient_mock))
+    await tick(hass, freezer, 3)
+    assert len(history_calls(aioclient_mock)) == n  # not hourly
+    await tick(hass, freezer, 18)
+    assert len(history_calls(aioclient_mock)) == n
+
+    # An unplug still gets its own read.
+    hass.bus.async_fire(EVENT_WALL_CONNECTOR_SESSION, {"event": "unplugged", "vin": VIN})
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=11))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(history_calls(aioclient_mock)) == n + 1
+
+
+async def test_400_deferral_survives_a_restart(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    mock_fleet(aioclient_mock, "asleep", history_status=400)
+    entry = make_entry(token_ttl=LONG)
+    await setup_entry(hass, entry)
+    n = len(history_calls(aioclient_mock))
+    assert n == 1
+    await tick(hass, freezer, 2)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(history_calls(aioclient_mock)) == n
+    await tick(hass, freezer, 3)
+    assert len(history_calls(aioclient_mock)) == n
+
+
+async def test_400_then_daily_read_after_a_day(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    mock_fleet(aioclient_mock, "asleep", history_status=400)
+    await setup_entry(hass, make_entry(token_ttl=LONG))
+    assert len(history_calls(aioclient_mock)) == 1
+    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
+    await tick(hass, freezer, 23)
+    assert history_calls(aioclient_mock) == []
+    await tick(hass, freezer, 2)
+    assert len(history_calls(aioclient_mock)) == 1
+    assert hass.states.get(UPDATED).attributes["status"] == "ok"
+
+
+async def test_attempts_since_start_counts_failed_attempts_too(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    mock_fleet(aioclient_mock, "asleep", history_status=500)
+    await setup_entry(hass, make_entry(token_ttl=LONG))
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["reads_since_start"] == 0
+    assert updated.attributes["attempts_since_start"] == 1
+    await tick(hass, freezer, 1.25)
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["attempts_since_start"] == 2
+    assert updated.attributes["reads_since_start"] == 0
+    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
+    await tick(hass, freezer, 1.25)
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["attempts_since_start"] == 3
+    assert updated.attributes["reads_since_start"] == 1
+
+
+async def test_sessions_skipped_resets_on_404_and_counts_all_unreadable(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    mock_fleet(aioclient_mock, "asleep", history=[record(5), {"weirdStart": "x"}])
+    await setup_entry(hass, make_entry(token_ttl=LONG))
+    assert hass.states.get(UPDATED).attributes["sessions_skipped"] == 1
+
+    # Every session unreadable: skipped = all of them.
+    mock_fleet(aioclient_mock, "asleep", history=[{"weirdStart": "x"}, "junk", {"a": 1}])
+    await tick(hass, freezer, 25)
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["status"] == "error"
+    assert updated.attributes["sessions_skipped"] == 3
+
+    # 404: no data, nothing skipped.
+    mock_fleet(aioclient_mock, "asleep", history_status=404)
+    await tick(hass, freezer, 1.25)
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["status"] == "no_data"
+    assert updated.attributes["sessions_skipped"] == 0
+
+
+def test_sanitiser_keeps_plain_words_after_bare_token_colon() -> None:
+    assert sanitise_reason("Invalid token: expired") == "Invalid token: expired"
+    assert sanitise_reason("token: missing") == "token: missing"
+    # Token-like values after a bare token: are still redacted.
+    out = sanitise_reason("token: abcdef123456")
+    assert "abcdef123456" not in out and "<redacted>" in out
+    out = sanitise_reason("token: AbCdEfGhIjKlMnOp")
+    assert "AbCdEfGhIjKlMnOp" not in out
+    # token= and the named token keys are always redacted.
+    assert "short" not in sanitise_reason("token=short")
+    assert "rrr" not in sanitise_reason("refresh_token: rrr")
