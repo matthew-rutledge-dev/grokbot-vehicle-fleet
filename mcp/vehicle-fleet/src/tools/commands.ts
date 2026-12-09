@@ -8,7 +8,7 @@
  * (never auto-wake) -> virtual key paired (fleet_status, cached) -> POST via
  * proxy -> map result. No automatic retry; timeouts return "state unknown".
  */
-import { FleetApiError, LocalRefusal, noopMessage, normalizeCommandReason, REJECTION_REASON_TEXT } from "../errors.js";
+import { FleetApiError, LocalRefusal, noopMessage, normalizeCommandReason, PROXY_NEWER_THAN_V041_COMMANDS, PROXY_TOO_OLD_MESSAGE, REJECTION_REASON_TEXT } from "../errors.js";
 import { COMMAND_REQUEST_ERRORS } from "../http.js";
 import { maskVin } from "../redact.js";
 import type { ToolArgs, ToolContext } from "../context.js";
@@ -666,6 +666,15 @@ export async function runVehicle(args: ToolArgs, ctx: ToolContext, o: SendOpts):
       const sentField = (failed: boolean | "unknown") => (done.length ? { sent: "partial", failedStepSent: failed } : { sent: failed });
       if (e instanceof FleetApiError && e.info.code === "virtual_key_missing") throw new FleetApiError({ ...e.info, hint: pairingHint(ctx) });
       if (e instanceof FleetApiError && e.info.code === "missing_scope") throw new FleetApiError({ ...e.info, hint: scopeHint(o.scope) });
+      if (e instanceof FleetApiError && e.info.code === "invalid_command" && PROXY_NEWER_THAN_V041_COMMANDS.has(s.endpoint)) {
+        // The proxy refused before anything reached the car: say so, and say what to do.
+        return {
+          ok: false, ...(done.length ? { sent: "partial", failedStepSent: false } : { sent: false }), command: o.name, code: "proxy_too_old",
+          error: PROXY_TOO_OLD_MESSAGE,
+          hint: "Ask the operator to deploy a tesla-http-proxy release newer than v0.4.1 once Tesla tags one. This plugin does not fall back to an unsigned request.",
+          ...(multi ? { failedStep: s.endpoint, completedSteps: done } : {}),
+        };
+      }
       const f = classifySendFailure(e);
       if (f?.kind === "unknown") {
         return {

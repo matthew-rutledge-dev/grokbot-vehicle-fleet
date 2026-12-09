@@ -70,10 +70,11 @@ export function createServer(ctx: ToolContext): Server {
   // through redactShortSecrets. A command's request can be echoed back by the proxy (400 body,
   // result:false reason), so every command result and every error body is scrubbed.
   const valetPin = () => readEnv(ENV.VALET_PIN, ctx.env);
-  const secrets = () => [ctx.config.refreshTokenSeed, ...ctx.tokens.secretValues(), valetPin()];
+  const parentalPin = () => readEnv(ENV.PARENTAL_PIN, ctx.env);
+  const secrets = () => [ctx.config.refreshTokenSeed, ...ctx.tokens.secretValues(), valetPin(), parentalPin()];
   // Only a well-formed 4-digit PIN is registered as a short secret (a malformed one is never sent).
   const scrub = (body: unknown) =>
-    redactShortSecrets(JSON.parse(redactSecrets(JSON.stringify(body), secrets())), [redactableValetPin(valetPin())]);
+    redactShortSecrets(JSON.parse(redactSecrets(JSON.stringify(body), secrets())), [redactableValetPin(valetPin()), redactableValetPin(parentalPin())]);
   const server = new Server({ name: SERVER_NAME, version: VERSION }, { capabilities: { tools: {} } });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listTools(mode) }));

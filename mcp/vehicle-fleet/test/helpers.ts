@@ -33,7 +33,12 @@ export const VEHICLE_COMMANDS = [
 export const ENERGY_COMMANDS = ["set_backup_reserve", "set_operation_mode", "set_storm_mode", "set_grid_import_export", "set_off_grid_vehicle_charging_reserve"];
 /** EXPERIMENTAL command tools (signed locally, see src/signed). */
 export const EXPERIMENTAL_COMMANDS = ["play_video_on_screen"];
-export const COMMANDS = [...VEHICLE_COMMANDS, ...ENERGY_COMMANDS, ...EXPERIMENTAL_COMMANDS];
+/** Parental Controls commands: hidden in read-only mode, no extra opt-in; need a proxy newer than v0.4.1. */
+export const PARENTAL_COMMANDS = [
+  "parental_controls_activate", "parental_controls_deactivate", "parental_controls_enable_setting",
+  "parental_controls_set_speed_limit", "parental_controls_clear_pin_admin",
+];
+export const COMMANDS = [...VEHICLE_COMMANDS, ...PARENTAL_COMMANDS, ...ENERGY_COMMANDS, ...EXPERIMENTAL_COMMANDS];
 /** Opt-in command tools: hidden unless read-only is off AND their own flag is on. */
 export const VALET_COMMANDS = ["set_valet_mode", "reset_valet_pin"];
 export const OPT_IN_EXPERIMENTAL_COMMANDS = ["dashcam_save_clip", "remote_boombox"];

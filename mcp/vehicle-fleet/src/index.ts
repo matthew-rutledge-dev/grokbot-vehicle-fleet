@@ -18,7 +18,7 @@ function secrets(): Array<string | undefined> {
 }
 
 function logErr(text: string): void {
-  console.error(redactShortSecrets(redactSecrets(text, secrets()), [readEnv("TESLA_FLEET_VALET_PIN")]) as string);
+  console.error(redactShortSecrets(redactSecrets(text, secrets()), [readEnv("TESLA_FLEET_VALET_PIN"), readEnv("TESLA_FLEET_PARENTAL_PIN")]) as string);
 }
 
 async function main() {

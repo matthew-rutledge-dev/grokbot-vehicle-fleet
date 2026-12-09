@@ -57,6 +57,7 @@ export const ENV = {
   AUDIT_FULL_VIN: "TESLA_FLEET_AUDIT_FULL_VIN",
   ENABLE_VALET: "TESLA_FLEET_ENABLE_VALET",
   VALET_PIN: "TESLA_FLEET_VALET_PIN",
+  PARENTAL_PIN: "TESLA_FLEET_PARENTAL_PIN",
   ENABLE_EXPERIMENTAL: "TESLA_FLEET_ENABLE_EXPERIMENTAL_COMMANDS",
 } as const;
 
@@ -205,6 +206,8 @@ export type Config = {
   valetEnabled: boolean;
   /** TESLA_FLEET_VALET_PIN is set (the value itself is read only at send time and never stored here). */
   valetPinConfigured: boolean;
+  /** TESLA_FLEET_PARENTAL_PIN is set (read only at send time, never stored here). */
+  parentalPinConfigured: boolean;
   /** Opt-in (TESLA_FLEET_ENABLE_EXPERIMENTAL_COMMANDS, default off): dashcam_save_clip / remote_boombox listed. */
   experimentalEnabled: boolean;
   /** Config problems found at start (no secret values). */
@@ -353,6 +356,7 @@ export function loadConfig(env: Env = process.env): Config {
     auditFullVin: resolveAuditFullVin(env, warnings),
     valetEnabled: readOptInFlag(ENV.ENABLE_VALET, env),
     valetPinConfigured: readEnv(ENV.VALET_PIN, env) !== undefined,
+    parentalPinConfigured: readEnv(ENV.PARENTAL_PIN, env) !== undefined,
     experimentalEnabled: readOptInFlag(ENV.ENABLE_EXPERIMENTAL, env),
     problems,
     warnings,

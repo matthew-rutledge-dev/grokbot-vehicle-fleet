@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+MCP server: five new command tools for Tesla's Parental Controls (tool counts: 32 read-only, 78 with commands on, 82 with both opt-ins; two fewer each with location off). No Home Assistant change, no new API calls except when a confirmed command is sent, no wakes.
+
+- **`parental_controls_activate`, `parental_controls_deactivate`, `parental_controls_enable_setting`, `parental_controls_set_speed_limit` (mph), `parental_controls_clear_pin_admin`.** Same gates as the other vehicle commands: hidden and refused while `TESLA_FLEET_READ_ONLY` is on (fails closed), `confirm=true` and `user_request` required, dry-run and `TESLA_FLEET_DRY_RUN` supported, explicit `vin`, online check, never wakes, signed through your configured `tesla-http-proxy`. No unsigned fallback.
+- **Needs a newer proxy.** Tesla's `tesla-http-proxy` v0.4.1 and older does not handle these commands (they are only on `vehicle-command` main). On such a proxy a confirmed call returns `code: proxy_too_old` ("needs a release newer than v0.4.1"), `sent: false`.
+- **PIN.** New `TESLA_FLEET_PARENTAL_PIN` (4 digits), read at send time for activate and deactivate only. Never a tool argument, never logged or shown (previews show a placeholder), scrubbed from every command result and error and from stderr.
+- Docs: README, the commands, in-car and boundary skills and the in-car guide note the proxy requirement. The README tool-count line is corrected to the current numbers.
+
 ## 0.9.3
 
 Home Assistant fixes and one new flag. No command tools, no wakes. MCP server: `get_vehicle_status` also returns `serviceModePlus` (tool counts unchanged: 32 read-only, 73 with commands on, 77 with both opt-ins).

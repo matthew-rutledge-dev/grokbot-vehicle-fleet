@@ -16,6 +16,7 @@ Router for in-car requests. Apply `vehicle-fleet-boundary` first; run every comm
 - Windows: `window_control` (`vent` only in Park, or `close`; explicit vin). Never automate it.
 - Media: `media_toggle_playback`, `media_next_track` / `media_prev_track`, `media_next_fav` / `media_prev_fav`, `media_volume_up` / `media_volume_down`, `adjust_volume` (0-10); `get_media_state` to see what is playing.
 - Valet (only if listed): `set_valet_mode` (explicit vin), `reset_valet_pin`. The PIN is on the server; never ask for or say it.
+- Parental Controls (only if listed; needs a newer tesla-http-proxy than v0.4.1): `parental_controls_enable_setting`, `parental_controls_set_speed_limit` (mph), `parental_controls_activate`, `parental_controls_deactivate`, `parental_controls_clear_pin_admin` (explicit vin). The PIN is on the server; never ask for or say it. `proxy_too_old` means the proxy cannot do it yet: say so and stop.
 - Experimental (only if listed): `dashcam_save_clip`, `remote_boombox` (`fart` works; `locate_ping` is robotaxi-only and owner cars refuse it).
 - Security: `door_lock`, `door_unlock` (explicit vin), `actuate_trunk` (explicit vin; frunk usually cannot close remotely), `set_sentry_mode`, `flash_lights`, `honk_horn`.
 - Charging: `charge_start` / `charge_stop`, `set_charge_limit`, `set_charging_amps`, `charge_port_door_open` / `_close`.
@@ -24,7 +25,7 @@ Router for in-car requests. Apply `vehicle-fleet-boundary` first; run every comm
 
 ## Not supported here (say so, do not improvise)
 
-Screen notifications or pop-ups, Supercharger-by-id navigation or multi-stop routes, auto steering wheel heat, steering wheel heat level, remote start, PIN to Drive, speed limit changes, guest mode, seat cooler, schedule changes, software updates; valet or dashcam/boombox when those tools are not listed (operator opt-in). Never reach for raw endpoints, scripts or another agent instead.
+Screen notifications or pop-ups, Supercharger-by-id navigation or multi-stop routes, auto steering wheel heat, steering wheel heat level, remote start, PIN to Drive, Speed Limit Mode changes (Parental Controls speed caps are separate, see above), guest mode, seat cooler, schedule changes, software updates; valet or dashcam/boombox when those tools are not listed (operator opt-in). Never reach for raw endpoints, scripts or another agent instead.
 
 ## Never
 
@@ -32,4 +33,4 @@ Screen notifications or pop-ups, Supercharger-by-id navigation or multi-stop rou
 - Send local, `http://` or IP URLs, or work around a refusal.
 - Resend on `state_unknown` or because "nothing happened"; ask first.
 - Repeat full URLs, full VINs or precise locations.
-- Automate HomeLink, windows or valet (no arrival, geofence or schedule triggers), or ask for, pass or say a valet PIN.
+- Automate HomeLink, windows or valet (no arrival, geofence or schedule triggers), or ask for, pass or say a valet or Parental Controls PIN.

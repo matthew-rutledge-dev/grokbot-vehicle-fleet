@@ -195,3 +195,18 @@ export function noopMessage(endpoint: string, reason: string): string | undefine
   const m = NOOP_REASONS_BY_COMMAND[endpoint];
   return Object.hasOwn(m, reason) ? m[reason] : undefined;
 }
+
+/**
+ * Commands the stock tesla-http-proxy up to v0.4.1 does not know (they are only on vehicle-command
+ * main so far). An old proxy answers 400 invalid_command / "command not implemented" for them.
+ */
+export const PROXY_NEWER_THAN_V041_COMMANDS: ReadonlySet<string> = new Set([
+  "parental_controls_activate",
+  "parental_controls_deactivate",
+  "parental_controls_enable_setting",
+  "parental_controls_set_speed_limit",
+  "parental_controls_clear_pin_admin",
+]);
+
+export const PROXY_TOO_OLD_MESSAGE =
+  "Your tesla-http-proxy does not support this command: it needs a release newer than v0.4.1 (Parental Controls are only in Tesla's unreleased vehicle-command code so far). Nothing was executed.";
