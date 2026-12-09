@@ -8,7 +8,9 @@ calls it. The time of the last read is saved, so a restart does not read again.
 Answers: 403 (missing ``vehicle_charging_cmds`` scope) turns the feature off until
 the entry reloads; 412 (not supported) does the same; 429 backs off (``Retry-After``
 clamped to 1 minute .. 24 hours, saved across restarts); 404 means no data and the
-next read is a day away; any other error waits an hour.
+next read is a day away; another 4xx (a 400, say) pushes the next scheduled read
+out to the daily schedule but an unplug still gets its own read; any other error
+waits an hour.
 """
 
 from __future__ import annotations
@@ -141,14 +143,31 @@ _URL_RE = re.compile(
     re.IGNORECASE,
 )
 _TOKEN_RE = re.compile(r"(bearer\s+)\S+", re.IGNORECASE)
-# token=..., "access_token": "...", refresh_token: ... and similar key/value pairs.
+# access_token=..., "refresh_token": "...", id_token: ... : the key names a token, so
+# whatever follows is redacted.
 _TOKEN_KV_RE = re.compile(
-    r"((?:access|refresh|id|api)?[_-]?token\"?\s*[=:]\s*\"?)[^\s\"',;&}]+",
+    r"((?:access|refresh|id|api)[_-]?token\"?\s*[=:]\s*\"?)[^\s\"',;&}]+",
     re.IGNORECASE,
 )
+# A bare "token=" or "token:" : only when the value looks like a token (long, or with
+# digits or token punctuation), so "Invalid token: expired" stays readable.
+_BARE_TOKEN_KV_RE = re.compile(
+    r"(\btoken\"?\s*[=:]\s*\"?)([^\s\"',;&}]+)",
+    re.IGNORECASE,
+)
+_TOKENISH_RE = re.compile(r"^(?=.{12,}$)[A-Za-z0-9._~+/=-]+$|\d")
 # A JWT: three base64url parts, the first starting with eyJ.
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}")
-MAX_REASON = 160
+# Long enough for "FleetError: HTTP 400: " plus a 200-character excerpt of Tesla's body.
+MAX_REASON = 260
+
+
+def _redact_bare_token(match: re.Match[str]) -> str:
+    value = match.group(2)
+    # "token=..." is an assignment, so always a secret; "token: expired" is prose.
+    if "=" in match.group(1) or _TOKENISH_RE.search(value):
+        return f"{match.group(1)}<redacted>"
+    return match.group(0)
 
 
 def sanitise_reason(text: Any) -> str:
@@ -157,6 +176,7 @@ def sanitise_reason(text: Any) -> str:
     out = _URL_RE.sub("<url>", out)
     out = _TOKEN_RE.sub(r"\1<redacted>", out)
     out = _TOKEN_KV_RE.sub(r"\1<redacted>", out)
+    out = _BARE_TOKEN_KV_RE.sub(_redact_bare_token, out)
     out = _JWT_RE.sub("<redacted>", out)
     out = _VIN_RE.sub("<vin>", out)
     out = " ".join(out.split())
@@ -288,6 +308,11 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.location = location
         self._vehicle = vehicle
         self.calls = 0
+        # Every attempt since HA started, answered or not (calls counts answered ones).
+        self.attempts = 0
+        # After a 4xx that will not fix itself (400 and the like): no scheduled read
+        # before this time (the daily schedule), but an unplug may still ask.
+        self._client_error_until: datetime | None = None
         self.status: str | None = None
         self.last_fetch: datetime | None = None
         self._backoff_until: datetime | None = None
@@ -345,6 +370,9 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if until is not None and until > dt_util.utcnow():
             # A restart must not skip a back-off that is still running.
             self._backoff_until = until
+        client_until = when("client_error_until")
+        if client_until is not None and client_until > dt_util.utcnow():
+            self._client_error_until = client_until
         self._unplug_due = when("unplug_due")
         sessions = stored.get("sessions")
         if isinstance(sessions, list):
@@ -370,6 +398,9 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "last_fetch": self.last_fetch.isoformat() if self.last_fetch else None,
                 "last_attempt": self._last_attempt.isoformat() if self._last_attempt else None,
                 "retry_after": self._backoff_until.isoformat() if self._backoff_until else None,
+                "client_error_until": (
+                    self._client_error_until.isoformat() if self._client_error_until else None
+                ),
                 "unplug_due": self._unplug_due.isoformat() if self._unplug_due else None,
                 "sessions": self._sessions,
                 "status": self.status,
@@ -398,11 +429,14 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             last_attempt = self.last_fetch
         if last_attempt is not None and now - last_attempt < HISTORY_MIN_GAP:
             return False
+        # An unplug asks for its own read, also after a 4xx that pushed the daily read out.
+        if self._unplug_due is not None and now >= self._unplug_due:
+            return True
+        if self._client_error_until is not None and now < self._client_error_until:
+            return False
         if self.last_fetch is None:
             return True
-        if now - self.last_fetch >= HISTORY_REFRESH_INTERVAL:
-            return True
-        return self._unplug_due is not None and now >= self._unplug_due
+        return now - self.last_fetch >= HISTORY_REFRESH_INTERVAL
 
     async def _async_update_data(self) -> dict[str, Any]:
         now = dt_util.utcnow()
@@ -412,6 +446,7 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Recorded before the call, and saved right away, so a restart (or a crash)
         # during the call still knows an attempt was made.
         self._last_attempt = now
+        self.attempts += 1
         await self._async_save()
         try:
             body = await self.client.charging_history(self.vin, HISTORY_MAX_SESSIONS)
@@ -452,6 +487,7 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     # data": keep the sessions we had, say so, and try again in an hour.
                     self._backoff_until = now + HISTORY_ERROR_BACKOFF
                     self.status = STATUS_ERROR
+                    self.sessions_skipped = len(records)
                     self._set_error(
                         f"none of the {len(records)} sessions had a readable start time", now
                     )
@@ -464,6 +500,7 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._sessions = shaped
                     self.sessions_skipped = skipped
                     self.status = STATUS_OK if shaped else STATUS_NO_DATA
+                    self._client_error_until = None
                     self.last_error = None
                     self.last_error_at = None
                     if skipped:
@@ -500,6 +537,7 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         self.last_fetch = now
         self._backoff_until = None
+        self._client_error_until = None
         if self._unplug_seq == unplug_seq:
             self._unplug_due = None
 
@@ -507,6 +545,7 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if err.status == 404:
             # Tesla has no history: not an error, ask again tomorrow.
             self._sessions = []
+            self.sessions_skipped = 0
             self.status = STATUS_NO_DATA
             self.last_error = None
             self.last_error_at = None
@@ -528,6 +567,16 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         "Tesla says charging history is not supported here (%s); not asking again",
                         self.last_error,
                     )
+        elif (
+            isinstance(err.status, int)
+            and 400 <= err.status < 500
+            and err.status not in (401, 429)
+        ):
+            # A 4xx that will not fix itself (a 400 bad request, say). Retrying every
+            # hour would only spend billed calls: wait for the daily schedule instead.
+            # An unplug still gets its own read (see _due).
+            self._client_error_until = now + HISTORY_REFRESH_INTERVAL
+            self._record_failure(err, now, STATUS_ERROR)
         else:
             self._backoff_until = now + HISTORY_ERROR_BACKOFF
             self._record_failure(err, now, STATUS_ERROR)
