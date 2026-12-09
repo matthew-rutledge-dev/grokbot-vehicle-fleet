@@ -1,0 +1,184 @@
+"""Docs and example dashboards stay in sync with the entities the integration creates.
+
+The entity ids are not guessed from names: the integration is set up in a test
+Home Assistant (commands, location, cached data and a Wall Connector on) and the
+ids it registers are read back. Placeholder names only.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+
+from custom_components.vehicle_fleet.const import DOMAIN
+
+from .conftest import make_entry, setup_entry
+from .test_wall_connector import mock_energy
+
+ROOT = Path(__file__).resolve().parents[2]
+DOCS = ROOT / "docs"
+EXAMPLES = DOCS / "examples"
+DASHBOARDS = (EXAMPLES / "dashboard.yaml", EXAMPLES / "dashboard-glass.yaml")
+
+DOMAINS = "sensor|binary_sensor|button|switch|number|select|lock|climate|update|device_tracker|zone"
+ENTITY = re.compile(rf"\b(?:{DOMAINS})\.[a-z0-9_]+\b")
+
+# Not entities at all: a service name and the home zone.
+NOT_ENTITIES = {"button.press", "zone.home"}
+
+# Ids in the example dashboards that the integration does not create, with the reason.
+ALLOWED_OTHER_IDS = {
+    # Electrical details of the local Wall Connector integration (a different
+    # integration); the card says it can be deleted when that is not installed.
+    "sensor.tesla_wall_connector_phase_a_voltage": "local Wall Connector integration",
+    "sensor.tesla_wall_connector_phase_a_current": "local Wall Connector integration",
+    "sensor.tesla_wall_connector_phase_b_voltage": "local Wall Connector integration",
+    "sensor.tesla_wall_connector_phase_b_current": "local Wall Connector integration",
+    "sensor.tesla_wall_connector_grid_voltage": "local Wall Connector integration",
+    "sensor.tesla_wall_connector_grid_frequency": "local Wall Connector integration",
+    "sensor.tesla_wall_connector_mcu_temperature": "local Wall Connector integration",
+    "sensor.tesla_wall_connector_pcb_temperature": "local Wall Connector integration",
+}
+
+# Entities the integration creates that no example dashboard shows, with the
+# reason. Keys are the canonical ids ``<domain>.<device>.<suffix>``.
+KNOWN_DASHBOARD_GAPS: dict[str, str] = {
+    "select.car.seat_heater_third_row_left": "disabled by default (third row), so most cars have no entity",
+    "select.car.seat_heater_third_row_right": "disabled by default (third row), so most cars have no entity",
+    "sensor.fleet_api_usage.data_calls_this_month": "monthly totals; the usage section shows the daily counters and cost tiles",
+    "sensor.fleet_api_usage.command_calls_this_month": "monthly totals; the usage section shows the daily counters and cost tiles",
+    "sensor.fleet_api_usage.wake_calls_this_month": "monthly totals; the usage section shows the daily counters and cost tiles",
+    "sensor.fleet_api_usage.other_calls_this_month_unpriced": "monthly totals; the usage section shows the daily counters and cost tiles",
+    "sensor.fleet_api_usage.token_refreshes_today": "diagnostic counter, not meant for a dashboard",
+    "sensor.fleet_api_usage.token_refreshes_this_month": "diagnostic counter, not meant for a dashboard",
+    "sensor.fleet_api_usage.estimated_cost_today_after_discount": "the examples show cost today and the month after the discount",
+}
+
+
+def _ids(path: Path) -> set[str]:
+    return set(ENTITY.findall(path.read_text(encoding="utf-8"))) - NOT_ENTITIES
+
+
+async def _created_ids(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> set[str]:
+    """Every entity id the integration registers, disabled-by-default ones included."""
+    mock_energy(aioclient_mock)
+    await setup_entry(
+        hass,
+        make_entry(options={"commands_enabled": True, "proxy_url": "https://proxy.example.com"}),
+    )
+    registry = er.async_get(hass)
+    return {
+        e.entity_id
+        for e in registry.entities.values()
+        if e.platform == DOMAIN
+    }
+
+
+WC_CREATED = re.compile(r"^wall_connector_[a-z0-9]{1,4}_(.+)$")
+
+
+def canonical(entity_id: str) -> str | None:
+    """Map an id to ``<domain>.<device>.<suffix>``; None if the prefix is unknown.
+
+    Devices: ``car`` (placeholder ``example_car``, or any real car prefix passed in
+    ``car_prefix``), ``wall_connector`` (placeholder ``example_wall_connector`` or
+    the integration's ``wall_connector_<last 4 of the din>``) and ``fleet_api_usage``.
+    """
+    domain, name = entity_id.split(".", 1)
+    if name.startswith("example_wall_connector_"):
+        return f"{domain}.wall_connector.{name[len('example_wall_connector_'):]}"
+    if name.startswith("example_car_"):
+        return f"{domain}.car.{name[len('example_car_'):]}"
+    if name.startswith("fleet_api_usage_"):
+        return f"{domain}.fleet_api_usage.{name[len('fleet_api_usage_'):]}"
+    match = WC_CREATED.match(name)
+    if match and not name.startswith("wall_connector_energy"):
+        return f"{domain}.wall_connector.{match.group(1)}"
+    return None
+
+
+async def test_example_dashboards_only_use_entities_the_integration_creates(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    created = {canonical(e) for e in await _created_ids(hass, aioclient_mock)}
+    problems = []
+    for path in DASHBOARDS:
+        for entity_id in sorted(_ids(path)):
+            if entity_id in ALLOWED_OTHER_IDS:
+                continue
+            group = canonical(entity_id)
+            if group is None or group not in created:
+                problems.append(f"{path.name}: {entity_id}")
+    assert not problems, "ids that the integration does not create:\n" + "\n".join(problems)
+
+
+async def test_created_entity_groups_are_shown_in_an_example_or_listed_as_gap(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    created = {canonical(e) for e in await _created_ids(hass, aioclient_mock)}
+    assert None not in created, "an entity id has a prefix the test does not know"
+    shown = {canonical(e) for path in DASHBOARDS for e in _ids(path)} - {None}
+    missing = sorted(created - shown - set(KNOWN_DASHBOARD_GAPS))
+    assert not missing, (
+        "entities the integration creates that no example dashboard shows; add a tile "
+        "or list them in KNOWN_DASHBOARD_GAPS with a reason: " + ", ".join(missing)
+    )
+    stale = sorted(g for g in KNOWN_DASHBOARD_GAPS if g in shown or g not in created)
+    assert not stale, f"KNOWN_DASHBOARD_GAPS entries that are shown or no longer exist: {stale}"
+
+
+LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+
+
+def test_relative_markdown_links_resolve() -> None:
+    bad = []
+    for md in [ROOT / "README.md", *sorted(DOCS.glob("*.md"))]:
+        for target in LINK.findall(md.read_text(encoding="utf-8")):
+            parts = urlsplit(target)
+            if parts.scheme or target.startswith("#"):
+                continue
+            path = unquote(parts.path)
+            if not path:
+                continue
+            if not (md.parent / path).exists():
+                bad.append(f"{md.relative_to(ROOT)}: {target}")
+    assert not bad, "broken relative links:\n" + "\n".join(bad)
+
+
+@pytest.mark.parametrize("doc", ["README.md", "docs/HOME-ASSISTANT.md"])
+def test_example_dashboards_and_theme_are_linked(doc: str) -> None:
+    text = (ROOT / doc).read_text(encoding="utf-8")
+    targets = {urlsplit(t).path for t in LINK.findall(text)}
+    wanted = {
+        "docs/examples/dashboard.yaml",
+        "docs/examples/dashboard-glass.yaml",
+        "docs/examples/themes/vehicle_fleet_glass.yaml",
+    }
+    resolved = set()
+    for t in targets:
+        p = (ROOT / doc).parent / t
+        try:
+            resolved.add(str(p.resolve().relative_to(ROOT)))
+        except ValueError:
+            pass
+    missing = wanted - resolved
+    assert not missing, f"{doc} does not link: {sorted(missing)}"
+
+
+def test_documented_version_matches_manifest_and_mcp() -> None:
+    manifest = json.loads((ROOT / "custom_components/vehicle_fleet/manifest.json").read_text())
+    version = manifest["version"]
+    title = (DOCS / "HOME-ASSISTANT.md").read_text(encoding="utf-8").splitlines()[0]
+    found = re.search(r"\((\d+\.\d+\.\d+)\)", title)
+    assert found and found.group(1) == version, title
+    mcp = json.loads((ROOT / "mcp/vehicle-fleet/package.json").read_text())
+    assert mcp["version"] == version
