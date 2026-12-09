@@ -145,7 +145,7 @@ async def test_setup_reads_once_and_shows_summary(
     query = calls[0][1].query
     assert query["vin"] == VIN
     assert query["pageSize"] == "20" and query["pageNo"] == "1"
-    # Only the documented, unambiguous parameters: no sortBy/sortOrder (0.9.8).
+    # Only the documented, unambiguous parameters: no sortBy/sortOrder (0.9.8, asserted on the sent URL since 0.9.9).
     assert set(query) == {"vin", "pageNo", "pageSize"}
     assert no_writes(aioclient_mock)
 
@@ -1063,16 +1063,18 @@ async def test_401_reason_is_saved_before_raising(
 # Live HTTP 400 and review nits for 0.9.8 ---------------------------------------
 
 
-def test_request_sends_only_documented_parameters() -> None:
-    """No sortBy/sortOrder: Tesla documents no allowed sortBy values."""
-    import inspect
-
-    from custom_components.vehicle_fleet import api
-
-    src = inspect.getsource(api.FleetClient.charging_history)
-    code = "\n".join(line for line in src.splitlines() if not line.strip().startswith("#"))
-    code = code.split('"""', 2)[-1]  # drop the docstring
-    assert "sortBy" not in code and "sortOrder" not in code
+async def test_request_sends_only_documented_parameters(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The URL actually sent carries only vin, pageNo and pageSize: no sortBy/sortOrder."""
+    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
+    await setup_entry(hass, make_entry())
+    calls = history_calls(aioclient_mock)
+    assert len(calls) == 1
+    url = calls[0][1]
+    assert url.path.endswith("/api/1/dx/charging/history")
+    assert set(url.query) == {"vin", "pageNo", "pageSize"}
+    assert url.query["vin"] == VIN and url.query["pageNo"] == "1" and url.query["pageSize"] == "20"
 
 
 async def _history_text(status: int, text: str, content_type: str = "application/json"):
@@ -1233,3 +1235,91 @@ def test_sanitiser_keeps_plain_words_after_bare_token_colon() -> None:
     # token= and the named token keys are always redacted.
     assert "short" not in sanitise_reason("token=short")
     assert "rrr" not in sanitise_reason("refresh_token: rrr")
+
+
+# Review nits for 0.9.9 --------------------------------------------------------
+
+
+async def test_vin_straddling_the_excerpt_cut_is_redacted(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A VIN that crosses the 200-character cut is redacted whole, not left as a prefix."""
+    vin = "5YJ000000EXAMPLE1"
+    # Put the VIN so that it starts a few characters before character 200 of the body.
+    prefix = '{"error":"invalid_field","detail":"' + "x" * 150 + " "
+    body = prefix + vin + " " + "y" * 300 + '"}'
+    assert len(prefix) < 200 < len(prefix) + len(vin)
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=await _history_text(400, body))
+    await setup_entry(hass, make_entry())
+    err = hass.states.get(UPDATED).attributes["last_error"]
+    assert vin not in err
+    for n in range(6, len(vin) + 1):
+        assert vin[:n] not in err, n
+    assert "<vin>" in err
+
+
+def test_error_excerpt_sanitises_before_cutting() -> None:
+    from custom_components.vehicle_fleet.api import error_excerpt
+
+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF123"
+    host = "fleet-api.prd.na.example.com/api/1/dx/charging/history"
+    for secret in ("5YJ000000EXAMPLE1", jwt, host):
+        raw = "e" * 185 + " " + secret + " tail"
+        out = error_excerpt(raw)
+        assert secret[:8] not in out, (secret, out)
+        assert len(out) <= 200
+
+
+async def test_408_keeps_the_hourly_retry(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """408 (offline or asleep) is often transient: retry in an hour, not a day."""
+    mock_fleet(aioclient_mock, "asleep", history_status=408)
+    entry = make_entry(token_ttl=LONG)
+    await setup_entry(hass, entry)
+    history = entry.runtime_data.vehicles[0].history
+    n = len(history_calls(aioclient_mock))
+    assert n == 1
+    assert history._client_error_until is None
+    await tick(hass, freezer, 0.5)
+    assert len(history_calls(aioclient_mock)) == n
+    await tick(hass, freezer, 0.75)
+    assert len(history_calls(aioclient_mock)) == n + 1
+
+
+async def test_sessions_skipped_reset_after_unrecognised_answer(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """A mixed read sets sessions_skipped; an unrecognised answer after it resets it to 0."""
+    mock_fleet(aioclient_mock, "asleep", history=[record(5), {"weirdStart": "x"}])
+    await setup_entry(hass, make_entry(token_ttl=LONG))
+    assert hass.states.get(UPDATED).attributes["sessions_skipped"] == 1
+
+    async def odd(_method, _url, _data):
+        return AiohttpClientMockResponse("get", URL(HISTORY_URL), json={"response": None})
+
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=odd)
+    await tick(hass, freezer, 25)
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["status"] == "error"
+    assert "unrecognised response shape" in updated.attributes["last_error"]
+    assert updated.attributes["sessions_skipped"] == 0
+
+
+async def test_sessions_skipped_reset_after_http_and_network_errors(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    mock_fleet(aioclient_mock, "asleep", history=[record(5), {"weirdStart": "x"}])
+    await setup_entry(hass, make_entry(token_ttl=LONG))
+    assert hass.states.get(UPDATED).attributes["sessions_skipped"] == 1
+    mock_fleet(aioclient_mock, "asleep", history_status=500)
+    await tick(hass, freezer, 25)
+    assert hass.states.get(UPDATED).attributes["status"] == "error"
+    assert hass.states.get(UPDATED).attributes["sessions_skipped"] == 0
+
+    mock_fleet(aioclient_mock, "asleep", history=[record(5), {"weirdStart": "x"}])
+    await tick(hass, freezer, 1.25)
+    assert hass.states.get(UPDATED).attributes["sessions_skipped"] == 1
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=aiohttp.ClientConnectionError("boom"))
+    await tick(hass, freezer, 25)
+    assert hass.states.get(UPDATED).attributes["sessions_skipped"] == 0

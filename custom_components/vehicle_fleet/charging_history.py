@@ -15,7 +15,6 @@ waits an hour.
 
 from __future__ import annotations
 
-import re
 
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -30,6 +29,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .api import FleetAuthError, FleetClient, FleetError, FleetRateLimited
+from .sanitize import MAX_REASON, sanitise_reason
 from .const import (
     DOMAIN,
     EVENT_WALL_CONNECTOR_SESSION,
@@ -133,54 +133,6 @@ def _shape(node: Any, depth: int = 0) -> str:
     if node is None:
         return "null"
     return type(node).__name__
-
-
-# Case-insensitive: a lower-case VIN is still a VIN.
-_VIN_RE = re.compile(r"(?<![A-Z0-9])[A-HJ-NPR-Z0-9]{17}(?![A-Z0-9])", re.IGNORECASE)
-# With a scheme, or scheme-less "host.tld/path" (a bare host with no path is kept).
-_URL_RE = re.compile(
-    r"(?:https?://|(?<![\w.@-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?/)[^\s\"']*",
-    re.IGNORECASE,
-)
-_TOKEN_RE = re.compile(r"(bearer\s+)\S+", re.IGNORECASE)
-# access_token=..., "refresh_token": "...", id_token: ... : the key names a token, so
-# whatever follows is redacted.
-_TOKEN_KV_RE = re.compile(
-    r"((?:access|refresh|id|api)[_-]?token\"?\s*[=:]\s*\"?)[^\s\"',;&}]+",
-    re.IGNORECASE,
-)
-# A bare "token=" or "token:" : only when the value looks like a token (long, or with
-# digits or token punctuation), so "Invalid token: expired" stays readable.
-_BARE_TOKEN_KV_RE = re.compile(
-    r"(\btoken\"?\s*[=:]\s*\"?)([^\s\"',;&}]+)",
-    re.IGNORECASE,
-)
-_TOKENISH_RE = re.compile(r"^(?=.{12,}$)[A-Za-z0-9._~+/=-]+$|\d")
-# A JWT: three base64url parts, the first starting with eyJ.
-_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}")
-# Long enough for "FleetError: HTTP 400: " plus a 200-character excerpt of Tesla's body.
-MAX_REASON = 260
-
-
-def _redact_bare_token(match: re.Match[str]) -> str:
-    value = match.group(2)
-    # "token=..." is an assignment, so always a secret; "token: expired" is prose.
-    if "=" in match.group(1) or _TOKENISH_RE.search(value):
-        return f"{match.group(1)}<redacted>"
-    return match.group(0)
-
-
-def sanitise_reason(text: Any) -> str:
-    """A short reason safe to log or show: no URLs, VINs or bearer tokens."""
-    out = str(text)
-    out = _URL_RE.sub("<url>", out)
-    out = _TOKEN_RE.sub(r"\1<redacted>", out)
-    out = _TOKEN_KV_RE.sub(r"\1<redacted>", out)
-    out = _BARE_TOKEN_KV_RE.sub(_redact_bare_token, out)
-    out = _JWT_RE.sub("<redacted>", out)
-    out = _VIN_RE.sub("<vin>", out)
-    out = " ".join(out.split())
-    return out[:MAX_REASON]
 
 
 def describe_error(err: BaseException) -> str:
@@ -447,6 +399,10 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # during the call still knows an attempt was made.
         self._last_attempt = now
         self.attempts += 1
+        # sessions_skipped describes this read. It is set below only when this read
+        # parsed a list of sessions; any other outcome (an error, an unrecognised
+        # answer) leaves it at 0, so it never shows an earlier read's count.
+        self.sessions_skipped = 0
         await self._async_save()
         try:
             body = await self.client.charging_history(self.vin, HISTORY_MAX_SESSIONS)
@@ -570,9 +526,10 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         elif (
             isinstance(err.status, int)
             and 400 <= err.status < 500
-            and err.status not in (401, 429)
+            and err.status not in (401, 408, 429)
         ):
-            # A 4xx that will not fix itself (a 400 bad request, say). Retrying every
+            # A 4xx that will not fix itself (a 400 bad request, say). 408 (offline or
+            # asleep) is often transient, so it keeps the one-hour retry below. Retrying every
             # hour would only spend billed calls: wait for the daily schedule instead.
             # An unplug still gets its own read (see _due).
             self._client_error_until = now + HISTORY_REFRESH_INTERVAL
