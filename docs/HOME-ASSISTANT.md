@@ -1,4 +1,4 @@
-# Home Assistant integration: `vehicle_fleet` (0.9.6)
+# Home Assistant integration: `vehicle_fleet` (0.9.7)
 
 A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Display name: **Vehicle Fleet**. Works with Tesla vehicles through the official Fleet API, using your own developer application. It is a separate Python package and shares no runtime code with the Node MCP server in `mcp/vehicle-fleet/`; the two share only the version number.
 
@@ -120,7 +120,7 @@ Entities (on the car's device, only while the option is on):
 
 - `sensor.<car>_last_charge_session`: energy of the newest session in kWh. Attributes: `started`, `ended` (UTC), `cost` and `currency` (the sum of the session's fees in the currency of the charging fee; empty when Tesla sent no fees), `location` (the site name; empty when Read location is off), `location_type`, `session_id`, `session_count`, `status`, `fetched_at`, `vin` (full VIN, attribute only), `vin_last6`, and `sessions`.
 - `sessions` is a list of up to 20 recent sessions, newest first, each with `session_id`, `started`, `ended`, `energy_kwh`, `cost`, `currency`, `location` and `location_type`. It is excluded from the recorder, so the database only stores the small attributes.
-- `sensor.<car>_charging_history_updated` (timestamp, diagnostic): when Tesla last answered. Attributes `status` (`ok`, `no_data`, `missing_scope`, `unsupported`, `rate_limited` or `error`), `unplug_read_pending`, `reads_since_start`, `last_error` and `last_error_at`.
+- `sensor.<car>_charging_history_updated` (timestamp, diagnostic): when Tesla last answered. Attributes `status` (`ok`, `no_data`, `missing_scope`, `unsupported`, `rate_limited` or `error`), `unplug_read_pending`, `reads_since_start`, `sessions_skipped` (sessions in the last answered read that had no readable start time), `last_error` and `last_error_at`.
 
 `location_type` is passed through when Tesla sends a site-type field, otherwise it reads `public`: this endpoint only lists public and Supercharger sessions, so your own Wall Connector sessions are not in it (use the Wall Connector entities for those). Tesla does not document the field names; they are matched on the first real answer (see `BACKLOG.md`).
 
