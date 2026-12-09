@@ -125,6 +125,7 @@ def mock_fleet(
     history: Any = None,
     history_status: int = 404,
     history_headers: dict[str, str] | None = None,
+    history_side_effect: Any = None,
 ) -> None:
     """Register list, summary and (optionally) vehicle_data and vehicle_data_cached responses.
 
@@ -142,7 +143,10 @@ def mock_fleet(
         aioclient_mock.get(VEHICLE_DATA_CACHED_URL, json={"response": cached})
     else:
         aioclient_mock.get(VEHICLE_DATA_CACHED_URL, status=cached_status, json={"error": "no cached data"})
-    if history is not None:
+    if history_side_effect is not None:
+        # The only history mock, so it is the one that answers (an earlier mock wins).
+        aioclient_mock.get(HISTORY_URL, side_effect=history_side_effect)
+    elif history is not None:
         aioclient_mock.get(HISTORY_URL, json={"response": {"data": history}})
     else:
         aioclient_mock.get(

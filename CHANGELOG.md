@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.6
+
+Home Assistant follow-ups to the 0.9.5 charging history and `Retry-After` fixes. No new entities, no MCP tool changes, no command tools, no wakes.
+
+Home Assistant:
+- **Second unplug during a read.** If an unplug was already pending and another arrived while a read was in flight, the second one did not advance the unplug counter, so the finished read cleared it. Every unplug now advances the counter, including one that finds another pending, so it keeps its own read.
+- **`Retry-After` with leading zeros.** A digit string of 10 or more characters was treated as the 24-hour maximum even when leading zeros made the value small (`0000000120` is 120 seconds). Leading zeros are now ignored and only the significant digits are counted.
+- **Failed reads say why.** Every failed charging-history read is now logged as a warning with a sanitised reason (HTTP status and exception class or message; no tokens, VINs or URLs). Before, the generic error path (any status other than 401, 403, 404, 412 or 429, a network error or timeout, a failed token refresh) logged only at debug level, so a failed first read left `status: error` with nothing in the log. New attributes on `sensor.<car>_charging_history_updated`: `last_error` and `last_error_at` (saved across restarts, cleared by the next successful read).
+- **Tolerant parsing.** The history answer is read from the documented `{"response": {"data": [...]}}` and from likely variants (a bare list, other common list keys, extra wrapper levels). An answer with no list of sessions is `error` with the reason `unrecognised response shape`, not `no_data`. Sessions whose start time cannot be read (camelCase or snake_case names are both accepted) give `error` with the reason, keep the previous sessions and retry in an hour.
+- **README.** The charging-history chart example now uses a built-in Markdown card that draws one bar per session, next to the tile that opens the details pop-up; the apexcharts-card example is kept as an optional alternative, with a note that `history-graph` and `statistics-graph` only plot the newest session's value.
+- **Tests.** The two unplug tests now hold the history read open with a gate, so the read is really in flight when the unplug arrives; they failed before when the fix was reverted. New tests cover a second unplug during a read and leading-zero `Retry-After` values.
+
 ## 0.9.5
 
 Home Assistant follow-ups to the 0.9.4 charging history and `Retry-After` changes (no new entities, no wakes), plus the MCP Parental Controls commands.

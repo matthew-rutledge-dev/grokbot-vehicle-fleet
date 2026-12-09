@@ -1,4 +1,4 @@
-# Home Assistant integration: `vehicle_fleet` (0.9.5)
+# Home Assistant integration: `vehicle_fleet` (0.9.6)
 
 A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Display name: **Vehicle Fleet**. Works with Tesla vehicles through the official Fleet API, using your own developer application. It is a separate Python package and shares no runtime code with the Node MCP server in `mcp/vehicle-fleet/`; the two share only the version number.
 
@@ -114,13 +114,13 @@ When it is read (never per query, never per dashboard view, never to keep a car 
 - Once about 10 minutes after the car unplugs (the charge state goes to Disconnected, or the Wall Connector reports the car left). Never twice within 15 minutes, however often the cable flaps. The 15 minutes count from the last attempt, whatever its answer, so a 429 or an error does not lead to a quick second attempt. An unplug that arrives while a read is in flight keeps its own read.
 - Not at all after a restart if the last read was less than a day ago: the time of the last read, the time of the last attempt, the back-off and the sessions are saved.
 
-Answers: `403` (token lacks the scope) turns the feature off until the integration reloads (a warning is logged once and the entities go unavailable); `412` (not supported) does the same; `429` backs off for `Retry-After` (a number of seconds or an HTTP-date, clamped to 1 minute to 24 hours; one hour when absent), saved across restarts; `404` means no data (the entities show no session and the next read is a day away); any other error waits an hour.
+Answers: `403` (token lacks the scope) turns the feature off until the integration reloads (a warning is logged once and the entities go unavailable); `412` (not supported) does the same; `429` backs off for `Retry-After` (a number of seconds or an HTTP-date, clamped to 1 minute to 24 hours; one hour when absent), saved across restarts; `404` means no data (the entities show no session and the next read is a day away); any other error waits an hour. Every failed read (including 429 and a rejected token) is logged as a warning with a sanitised reason: the HTTP status and the exception class or message, with no tokens, VINs or URLs. `sensor.<car>_charging_history_updated` carries `last_error` (that reason) and `last_error_at`, saved across restarts, and both are cleared by the next successful read. An answer with no list of sessions that we can find, or sessions with no readable start time, is `error` (not `no_data`) and is retried after an hour.
 
 Entities (on the car's device, only while the option is on):
 
 - `sensor.<car>_last_charge_session`: energy of the newest session in kWh. Attributes: `started`, `ended` (UTC), `cost` and `currency` (the sum of the session's fees in the currency of the charging fee; empty when Tesla sent no fees), `location` (the site name; empty when Read location is off), `location_type`, `session_id`, `session_count`, `status`, `fetched_at`, `vin` (full VIN, attribute only), `vin_last6`, and `sessions`.
 - `sessions` is a list of up to 20 recent sessions, newest first, each with `session_id`, `started`, `ended`, `energy_kwh`, `cost`, `currency`, `location` and `location_type`. It is excluded from the recorder, so the database only stores the small attributes.
-- `sensor.<car>_charging_history_updated` (timestamp, diagnostic): when Tesla last answered. Attributes `status` (`ok`, `no_data`, `missing_scope`, `unsupported`, `rate_limited` or `error`), `unplug_read_pending` and `reads_since_start`.
+- `sensor.<car>_charging_history_updated` (timestamp, diagnostic): when Tesla last answered. Attributes `status` (`ok`, `no_data`, `missing_scope`, `unsupported`, `rate_limited` or `error`), `unplug_read_pending`, `reads_since_start`, `last_error` and `last_error_at`.
 
 `location_type` is passed through when Tesla sends a site-type field, otherwise it reads `public`: this endpoint only lists public and Supercharger sessions, so your own Wall Connector sessions are not in it (use the Wall Connector entities for those). Tesla does not document the field names; they are matched on the first real answer (see `BACKLOG.md`).
 

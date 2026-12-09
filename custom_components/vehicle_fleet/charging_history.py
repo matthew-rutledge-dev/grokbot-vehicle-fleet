@@ -13,6 +13,8 @@ next read is a day away; any other error waits an hour.
 
 from __future__ import annotations
 
+import re
+
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
@@ -80,6 +82,83 @@ def _text(value: Any) -> str | None:
     return None
 
 
+_LIST_KEYS = ("data", "records", "charging_history", "chargingHistory", "items", "sessions", "results")
+_MAX_DEPTH = 5
+
+
+def extract_history_records(body: Any) -> tuple[list[Any] | None, str]:
+    """Find the list of sessions in a charging-history answer.
+
+    Returns ``(records, shape)``. ``records`` is None when no list was found, and
+    ``shape`` describes the answer's structure (key names and types only, never
+    values) so a warning can say what arrived.
+
+    The documented answer is ``{"response": {"data": [...]}}``. Also accepted: the
+    list itself, a list under another common key, and extra wrapper levels.
+    """
+    node = body
+    for _ in range(_MAX_DEPTH):
+        if isinstance(node, list):
+            return node, "list"
+        if not isinstance(node, dict):
+            return None, _shape(body)
+        if "response" in node and isinstance(node["response"], dict | list):
+            node = node["response"]
+            continue
+        for key in _LIST_KEYS:
+            if isinstance(node.get(key), list):
+                return node[key], f"dict[{key}]"
+        # A wrapper with exactly one nested dict (for example {"response": {"result": {...}}}).
+        nested = [v for v in node.values() if isinstance(v, dict)]
+        if len(nested) == 1 and not any(isinstance(v, list) for v in node.values()):
+            node = nested[0]
+            continue
+        # An empty answer: an object with no list and no nested object.
+        if not nested:
+            return [], "dict(no list)"
+        return None, _shape(body)
+    return None, _shape(body)
+
+
+def _shape(node: Any, depth: int = 0) -> str:
+    """Key names and types of a JSON value, never the values (safe to log)."""
+    if isinstance(node, dict):
+        if depth >= 2:
+            return "dict"
+        keys = sorted(str(k) for k in node)[:12]
+        return "dict{" + ",".join(f"{k}:{_shape(node[k], depth + 1)}" for k in keys) + "}"
+    if isinstance(node, list):
+        return f"list[{len(node)}]"
+    if node is None:
+        return "null"
+    return type(node).__name__
+
+
+_VIN_RE = re.compile(r"(?<![A-Z0-9])[A-HJ-NPR-Z0-9]{17}(?![A-Z0-9])")
+_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_TOKEN_RE = re.compile(r"(bearer\s+)\S+", re.IGNORECASE)
+MAX_REASON = 160
+
+
+def sanitise_reason(text: Any) -> str:
+    """A short reason safe to log or show: no URLs, VINs or bearer tokens."""
+    out = str(text)
+    out = _URL_RE.sub("<url>", out)
+    out = _TOKEN_RE.sub(r"\1<redacted>", out)
+    out = _VIN_RE.sub("<vin>", out)
+    out = " ".join(out.split())
+    return out[:MAX_REASON]
+
+
+def describe_error(err: BaseException) -> str:
+    """``<exception class>: <sanitised message>`` plus the HTTP status when known."""
+    status = getattr(err, "status", None)
+    text = f"{type(err).__name__}: {err}"
+    if isinstance(status, int) and f"HTTP {status}" not in str(err):
+        text += f" (HTTP {status})"
+    return sanitise_reason(text)
+
+
 def shape_session(raw: Any, *, location: bool) -> dict[str, Any] | None:
     """One history record as a small summary, or None when it has no start time.
 
@@ -90,21 +169,23 @@ def shape_session(raw: Any, *, location: bool) -> dict[str, Any] | None:
     """
     if not isinstance(raw, dict):
         return None
-    started = _utc_iso(raw.get("chargeStartDateTime"))
+    started = _utc_iso(_first(raw, "chargeStartDateTime", "charge_start_date_time"))
     if started is None:
         return None
     fees = [f for f in raw.get("fees") or [] if isinstance(f, dict)]
-    charging = next((f for f in fees if f.get("feeType") == "CHARGING"), None)
+    charging = next(
+        (f for f in fees if str(_first(f, "feeType", "fee_type")).upper() == "CHARGING"), None
+    )
     energy = None
     for fee in ([charging] if charging else []) + fees:
         uom = fee.get("uom")
         if isinstance(uom, str) and uom.lower() == "kwh":
-            energy = _num(fee.get("usageBase"))
+            energy = _num(_first(fee, "usageBase", "usage_base"))
             if energy is not None:
                 break
     currency = None
     for fee in ([charging] if charging else []) + fees:
-        code = fee.get("currencyCode")
+        code = _first(fee, "currencyCode", "currency_code")
         if isinstance(code, str) and code:
             currency = code
             break
@@ -112,9 +193,9 @@ def shape_session(raw: Any, *, location: bool) -> dict[str, Any] | None:
     if currency is not None:
         cost = round(
             sum(
-                _num(f.get("totalDue")) or 0.0
+                _num(_first(f, "totalDue", "total_due")) or 0.0
                 for f in fees
-                if f.get("currencyCode") == currency
+                if _first(f, "currencyCode", "currency_code") == currency
             ),
             2,
         )
@@ -124,17 +205,27 @@ def shape_session(raw: Any, *, location: bool) -> dict[str, Any] | None:
         if found:
             location_type = found.lower().replace(" ", "_")
             break
-    session_id = raw.get("sessionId")
+    session_id = _first(raw, "sessionId", "session_id")
     return {
         "session_id": session_id if isinstance(session_id, int | str) and not isinstance(session_id, bool) else None,
         "started": started,
-        "ended": _utc_iso(raw.get("chargeStopDateTime")),
+        "ended": _utc_iso(_first(raw, "chargeStopDateTime", "charge_stop_date_time")),
         "energy_kwh": round(energy, 3) if energy is not None else None,
         "cost": cost,
         "currency": currency,
-        "location": _text(raw.get("siteLocationName")) if location else None,
+        "location": (
+            _text(_first(raw, "siteLocationName", "site_location_name")) if location else None
+        ),
         "location_type": location_type,
     }
+
+
+def _first(source: dict[str, Any], *keys: str) -> Any:
+    """The first key that is present and not None (camelCase, then snake_case)."""
+    for key in keys:
+        if source.get(key) is not None:
+            return source[key]
+    return None
 
 
 def shape_sessions(records: list[Any], *, location: bool) -> list[dict[str, Any]]:
@@ -192,6 +283,9 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_attempt: datetime | None = None
         # Counts the unplugs scheduled; a read only clears an unplug it started after.
         self._unplug_seq = 0
+        # Why the last failed read failed (sanitised), and when.
+        self.last_error: str | None = None
+        self.last_error_at: datetime | None = None
         self._sessions: list[dict[str, Any]] = []
         self._logged_off = False
         self._prev_charging_state: Any = None
@@ -245,6 +339,10 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         status = stored.get("status")
         if isinstance(status, str) and status not in DISABLING_STATUSES:
             self.status = status
+        reason = stored.get("last_error")
+        if isinstance(reason, str):
+            self.last_error = reason[:MAX_REASON]
+            self.last_error_at = when("last_error_at")
         self.data = self._data()
 
     async def _async_save(self) -> None:
@@ -256,6 +354,8 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "unplug_due": self._unplug_due.isoformat() if self._unplug_due else None,
                 "sessions": self._sessions,
                 "status": self.status,
+                "last_error": self.last_error,
+                "last_error_at": self.last_error_at.isoformat() if self.last_error_at else None,
             }
         )
 
@@ -294,22 +394,67 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_attempt = now
         await self._async_save()
         try:
-            records = await self.client.charging_history(self.vin, HISTORY_MAX_SESSIONS)
+            body = await self.client.charging_history(self.vin, HISTORY_MAX_SESSIONS)
         except FleetAuthError as err:
+            self._record_failure(err, now, STATUS_ERROR)
             raise ConfigEntryAuthFailed("token rejected") from err
         except FleetRateLimited as err:
             self._backoff_until = now + clamp_wait(err.retry_after)
-            self.status = STATUS_RATE_LIMITED
-            LOGGER.debug("Charging history was rate limited; keeping the last sessions")
+            self._record_failure(err, now, STATUS_RATE_LIMITED)
         except FleetError as err:
             self._handle_error(err, now, unplug_seq)
+        except Exception as err:  # noqa: BLE001 — a bug here must not break the poll; report it
+            self._backoff_until = now + HISTORY_ERROR_BACKOFF
+            self._record_failure(err, now, STATUS_ERROR, prefix="unexpected ")
         else:
-            self.calls += 1
-            self._sessions = shape_sessions(records, location=self.location)
-            self.status = STATUS_OK if self._sessions else STATUS_NO_DATA
-            self._finish_read(now, unplug_seq)
+            records, shape = extract_history_records(body)
+            if records is None:
+                # An answer we cannot read: not "no data", so say so and try again later.
+                self._backoff_until = now + HISTORY_ERROR_BACKOFF
+                self.status = STATUS_ERROR
+                self._set_error(f"unrecognised response shape: {shape}", now)
+                LOGGER.warning(
+                    "Charging history: Tesla answered with an unrecognised shape (%s); "
+                    "retrying in an hour",
+                    shape,
+                )
+            else:
+                self.calls += 1
+                shaped = shape_sessions(records, location=self.location)
+                if records and not shaped:
+                    # Sessions came back but none had a start time we could read. Not "no
+                    # data": keep the sessions we had, say so, and try again in an hour.
+                    self._backoff_until = now + HISTORY_ERROR_BACKOFF
+                    self.status = STATUS_ERROR
+                    self._set_error(
+                        f"none of the {len(records)} sessions had a readable start time", now
+                    )
+                    LOGGER.warning(
+                        "Charging history: %d sessions came back but none had a readable "
+                        "start time (unexpected field names); retrying in an hour",
+                        len(records),
+                    )
+                else:
+                    self._sessions = shaped
+                    self.status = STATUS_OK if shaped else STATUS_NO_DATA
+                    self.last_error = None
+                    self.last_error_at = None
+                    self._finish_read(now, unplug_seq)
         await self._async_save()
         return self._data()
+
+    def _set_error(self, reason: str, now: datetime) -> None:
+        self.last_error = sanitise_reason(reason)
+        self.last_error_at = now
+
+    def _record_failure(
+        self, err: BaseException, now: datetime, status: str, prefix: str = ""
+    ) -> None:
+        """Remember and log (warning) why a read failed, without tokens, VINs or URLs."""
+        self.status = status
+        reason = prefix + describe_error(err)
+        self._set_error(reason, now)
+        LOGGER.warning("Charging history read failed (%s): %s", status, self.last_error)
 
     def _finish_read(self, now: datetime, unplug_seq: int) -> None:
         """A read that got an answer: next one is a day away.
@@ -328,23 +473,29 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Tesla has no history: not an error, ask again tomorrow.
             self._sessions = []
             self.status = STATUS_NO_DATA
+            self.last_error = None
+            self.last_error_at = None
             self._finish_read(now, unplug_seq)
         elif err.status in (403, 412):
             self.status = STATUS_MISSING_SCOPE if err.status == 403 else STATUS_UNSUPPORTED
+            self._set_error(describe_error(err), now)
             if not self._logged_off:
                 self._logged_off = True
                 if err.status == 403:
                     LOGGER.warning(
-                        "Charging history was refused (HTTP 403). The token may lack the "
+                        "Charging history was refused (HTTP 403: %s). The token may lack the "
                         "vehicle_charging_cmds scope; sign in again in the integration to add "
-                        "it. Charging history is off until then."
+                        "it. Charging history is off until then.",
+                        self.last_error,
                     )
                 else:
-                    LOGGER.info("Tesla says charging history is not supported here; not asking again")
+                    LOGGER.warning(
+                        "Tesla says charging history is not supported here (%s); not asking again",
+                        self.last_error,
+                    )
         else:
             self._backoff_until = now + HISTORY_ERROR_BACKOFF
-            self.status = STATUS_ERROR
-            LOGGER.debug("Charging history could not be read: %s", err)
+            self._record_failure(err, now, STATUS_ERROR)
 
     # Unplug ---------------------------------------------------------------
 
@@ -390,9 +541,14 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _schedule_unplug(self) -> None:
         """Ask for one read a little after the car unplugged (no extra reads on a flap)."""
-        if self.disabled or self._unplug_due is not None:
+        if self.disabled:
             return
+        # Counted even when an unplug is already pending: a second unplug that
+        # arrives while a read is in flight must not be lost when that read
+        # finishes (it only clears an unplug it started after).
         self._unplug_seq += 1
+        if self._unplug_due is not None:
+            return
         self._unplug_due = dt_util.utcnow() + HISTORY_UNPLUG_DELAY
         self.hass.async_create_task(self._async_save())
         if self._cancel_timer is not None:

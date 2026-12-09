@@ -530,6 +530,12 @@ class ChargingHistoryUpdatedSensor(ChargingHistoryEntity, SensorEntity):
             "status": self.coordinator.status,
             "unplug_read_pending": self.coordinator.unplug_pending,
             "reads_since_start": self.coordinator.calls,
+            "last_error": self.coordinator.last_error,
+            "last_error_at": (
+                self.coordinator.last_error_at.isoformat()
+                if self.coordinator.last_error_at
+                else None
+            ),
         }
 
 

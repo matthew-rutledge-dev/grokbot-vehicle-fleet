@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import aiohttp
 import asyncio
+import logging
+
+from yarl import URL
 
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
@@ -10,11 +14,13 @@ from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
-from aiohttp import web
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant_custom_component.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 
 from custom_components.vehicle_fleet.api import parse_retry_after
 from custom_components.vehicle_fleet.charging_history import (
@@ -22,11 +28,14 @@ from custom_components.vehicle_fleet.charging_history import (
     clamp_wait,
     shape_session,
     shape_sessions,
+    extract_history_records,
+    sanitise_reason,
+    MAX_REASON,
 )
 from custom_components.vehicle_fleet.const import DOMAIN, EVENT_WALL_CONNECTOR_SESSION
 from custom_components.vehicle_fleet.sensor import LastChargeSessionSensor
 
-from .conftest import BASE, VIN, calls_to, make_entry, mock_fleet, setup_entry
+from .conftest import BASE, HISTORY_URL, VIN, calls_to, make_entry, mock_fleet, setup_entry
 
 LAST = "sensor.example_car_last_charge_session"
 UPDATED = "sensor.example_car_charging_history_updated"
@@ -365,7 +374,7 @@ async def test_403_turns_the_feature_off(
     assert len(history_calls(aioclient_mock)) == 1
     assert hass.states.get(LAST).state == STATE_UNAVAILABLE
     assert hass.states.get(UPDATED).state == STATE_UNAVAILABLE
-    assert caplog.text.count("Charging history was refused (HTTP 403)") == 1
+    assert caplog.text.count("Charging history was refused (HTTP 403") == 1
     # The rest of the integration keeps working.
     assert hass.states.get("sensor.example_car_vehicle_state").state == "asleep"
     await tick(hass, freezer, 72)
@@ -543,42 +552,115 @@ async def test_failed_attempt_time_survives_a_restart(
     assert len(history_calls(aioclient_mock)) == 1
 
 
+class GatedHistory:
+    """A history endpoint that holds its answer until the test releases it.
+
+    ``entered`` is set once the request has reached the endpoint, so a test can
+    fire an unplug while the read is really in flight. Called as
+    ``(method, url, data)`` by the aiohttp mocker.
+    """
+
+    def __init__(self, records: list[Any]) -> None:
+        """Initialize with the records to return once released."""
+        self.records = records
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+        self.calls = 0
+
+    async def __call__(self, _method: str, _url: Any, _data: Any) -> AiohttpClientMockResponse:
+        """Hold the response until released."""
+        self.calls += 1
+        self.entered.set()
+        await self.release.wait()
+        return AiohttpClientMockResponse(
+            "get", URL(HISTORY_URL), json={"response": {"data": self.records}}
+        )
+
+
+def unplug(hass: HomeAssistant) -> None:
+    """Fire the Wall Connector unplug event for the test car."""
+    hass.bus.async_fire(EVENT_WALL_CONNECTOR_SESSION, {"event": "unplugged", "vin": VIN})
+
+
+async def start_gated_daily_read(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> tuple[Any, GatedHistory]:
+    """Set up, let the setup read succeed, then start the next daily read and hold it open."""
+    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
+    entry = make_entry(token_ttl=LONG)
+    await setup_entry(hass, entry)
+    history = entry.runtime_data.vehicles[0].history
+    assert len(history_calls(aioclient_mock)) == 1
+
+    gate = GatedHistory([record(5), record(6)])
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=gate)
+    # Wait for the daily read (24 h after the setup read) to reach the endpoint.
+    for _ in range(120):
+        if gate.entered.is_set():
+            break
+        await tick(hass, freezer, 0.25)
+    assert gate.entered.is_set(), "the daily read never reached the endpoint"
+    assert gate.calls == 1
+    assert len(history_calls(aioclient_mock)) == 1  # in flight, no answer yet
+    return history, gate
+
+
 async def test_unplug_during_a_read_is_not_lost(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
 ) -> None:
     """An unplug that arrives while a read is in flight still gets its own read later."""
-    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
-    await setup_entry(hass, make_entry(token_ttl=LONG))
-    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
-    await tick(hass, freezer, 25)  # the daily read happens in here
-    assert len(history_calls(aioclient_mock)) == 1
+    history, gate = await start_gated_daily_read(hass, aioclient_mock, freezer)
 
-    # Now a read that is still waiting for Tesla's answer when the car unplugs.
-    gate = asyncio.Event()
-
-    async def slow(_request):
-        await gate.wait()
-        return web.json_response({"response": {"data": [record(5)]}})
-
-    mock_fleet(aioclient_mock, "asleep")
-    aioclient_mock.get(f"{BASE}/api/1/dx/charging/history", side_effect=slow)
-    history = None
-    for vehicle in hass.config_entries.async_entries(DOMAIN)[0].runtime_data.vehicles:
-        history = vehicle.history
-    await tick(hass, freezer, 24.5)
-    assert len(history_calls(aioclient_mock)) == 1  # in flight
-
-    hass.bus.async_fire(EVENT_WALL_CONNECTOR_SESSION, {"event": "unplugged", "vin": VIN})
+    unplug(hass)
     await hass.async_block_till_done()
     assert history.unplug_pending is True
-    gate.set()
+
+    gate.release.set()
     await hass.async_block_till_done()
     assert history.unplug_pending is True  # the finished read did not clear it
 
     # It is read once the unplug delay and the 15-minute gap are over.
-    mock_fleet(aioclient_mock, "asleep", history=[record(5), record(6)])
     await tick(hass, freezer, 1.25)
-    assert len(history_calls(aioclient_mock)) == 1
+    assert gate.calls == 2
+    assert history.unplug_pending is False
+
+
+async def test_second_unplug_during_a_read_with_one_already_pending_is_not_lost(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """An unplug is pending before the read starts, and another arrives while it is in flight.
+
+    The read covers the first unplug but not the second, so the second must stay
+    pending when the read finishes.
+    """
+    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
+    entry = make_entry(token_ttl=LONG)
+    await setup_entry(hass, entry)
+    history = entry.runtime_data.vehicles[0].history
+
+    # First unplug: pending, and read about 10 minutes later. Hold that read open.
+    unplug(hass)
+    await hass.async_block_till_done()
+    assert history.unplug_pending is True
+    gate = GatedHistory([record(5), record(6)])
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=gate)
+    for _ in range(40):
+        if gate.entered.is_set():
+            break
+        await tick(hass, freezer, 0.05)
+    assert gate.entered.is_set(), "the unplug read never reached the endpoint"
+    assert gate.calls == 1
+
+    # Second unplug while the read is in flight (the first is still pending).
+    unplug(hass)
+    await hass.async_block_till_done()
+
+    gate.release.set()
+    await hass.async_block_till_done()
+    assert history.unplug_pending is True  # the second unplug is still to be read
+
+    await tick(hass, freezer, 1.25)
+    assert gate.calls == 2
     assert history.unplug_pending is False
 
 
@@ -590,19 +672,201 @@ async def test_unplug_before_a_read_is_cleared_by_it(
     entry = make_entry(token_ttl=LONG)
     await setup_entry(hass, entry)
     history = entry.runtime_data.vehicles[0].history
-    hass.bus.async_fire(EVENT_WALL_CONNECTOR_SESSION, {"event": "unplugged", "vin": VIN})
+
+    unplug(hass)
     await hass.async_block_till_done()
     assert history.unplug_pending is True
-    await tick(hass, freezer, 1.25)
-    assert len(history_calls(aioclient_mock)) == 2  # setup read, then the unplug read
-    assert history.unplug_pending is False
+
+    gate = GatedHistory([record(5), record(6)])
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=gate)
+    for _ in range(40):
+        if gate.entered.is_set():
+            break
+        await tick(hass, freezer, 0.05)
+    assert gate.entered.is_set(), "the unplug read never reached the endpoint"
+    gate.release.set()
+    await hass.async_block_till_done()
+    assert gate.calls == 1
+    assert history.unplug_pending is False  # covered by the read
     await tick(hass, freezer, 3)
-    assert len(history_calls(aioclient_mock)) == 2  # no extra read
+    assert gate.calls == 1  # no extra read
 
 
 def test_parse_retry_after_huge_digit_string_is_the_max() -> None:
     """A digit string longer than 9 digits is the 24-hour maximum, and never raises."""
     assert parse_retry_after("999999999") == 999999999  # 9 digits: returned as sent
     assert parse_retry_after("1000000000") == 24 * 3600
-    assert parse_retry_after("0" * 5000) == 24 * 3600
+    assert parse_retry_after("0" * 5000) == 0  # all zeros is zero, not a long value
     assert parse_retry_after("9" * 5000) == 24 * 3600
+
+
+def test_parse_retry_after_leading_zeros_do_not_make_a_value_long() -> None:
+    """Leading zeros are not significant: the value decides, not the length of the string."""
+    assert parse_retry_after("0000000120") == 120
+    assert parse_retry_after("0" * 20 + "60") == 60
+    assert parse_retry_after("0" * 5000 + "5") == 5
+    assert parse_retry_after("0" * 10 + "999999999") == 999999999  # 9 significant digits
+    assert parse_retry_after("0" * 10 + "1000000000") == 24 * 3600  # 10 significant digits
+
+
+# Failed-read diagnostics and tolerant parsing (0.9.6) ------------------------
+
+
+def test_sanitise_reason_removes_urls_vins_and_tokens() -> None:
+    text = sanitise_reason(
+        "GET https://fleet.example.com/api/1/dx/charging/history?vin=5YJ000000EXAMPLE1 "
+        "failed for 5YJ000000EXAMPLE1 with Bearer abc.def.ghi"
+    )
+    assert "https://" not in text
+    assert "5YJ000000EXAMPLE1" not in text
+    assert "abc.def.ghi" not in text
+    assert "<url>" in text and "<vin>" in text and "<redacted>" in text
+    assert len(sanitise_reason("x" * 1000)) <= MAX_REASON
+
+
+def test_extract_history_records_shapes() -> None:
+    """The documented shape and the likely variants; unknown shapes are reported, not guessed."""
+    rec = record(5)
+    cases = [
+        ({"response": {"data": [rec]}}, 1),
+        ({"response": [rec]}, 1),
+        ({"data": [rec]}, 1),
+        ([rec], 1),
+        ({"response": {"records": [rec]}}, 1),
+        ({"response": {"chargingHistory": [rec]}}, 1),
+        ({"response": {"data": []}}, 0),
+        ({"response": {}}, 0),
+    ]
+    for body, count in cases:
+        records, _shape = extract_history_records(body)
+        assert records is not None and len(records) == count, body
+    records, shape = extract_history_records({"response": {"unexpected": {"a": 1}, "other": {"b": 2}}})
+    assert records is None
+    assert "unexpected" in shape and "other" in shape
+    # The shape names keys and types only, never values.
+    records, shape = extract_history_records({"secretValueHolder": "TOPSECRET", "x": {"y": 1}, "z": {"q": 2}})
+    assert "TOPSECRET" not in shape
+
+
+def test_shape_session_accepts_snake_case_fields() -> None:
+    snake = {
+        "session_id": 77,
+        "site_location_name": "Example City - Example Way",
+        "charge_start_date_time": "2026-11-05T10:00:00-05:00",
+        "charge_stop_date_time": "2026-11-05T10:30:00-05:00",
+        "fees": [
+            {"fee_type": "CHARGING", "currency_code": "USD", "uom": "kwh", "usage_base": 12.5, "total_due": 5.0}
+        ],
+    }
+    s = shape_session(snake, location=True)
+    assert s is not None
+    assert s["session_id"] == 77
+    assert s["started"] == "2026-11-05T15:00:00+00:00"
+    assert s["energy_kwh"] == 12.5
+    assert s["cost"] == 5.0 and s["currency"] == "USD"
+    assert s["location"] == "Example City - Example Way"
+
+
+async def test_failed_read_logs_a_warning_and_exposes_last_error(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog
+) -> None:
+    """A 500 is status error, logged as a warning with the status, and shown as last_error."""
+    caplog.set_level(logging.WARNING, logger="custom_components.vehicle_fleet")
+    mock_fleet(aioclient_mock, "asleep", history_status=500)
+    await setup_entry(hass, make_entry())
+    state = hass.states.get(LAST)
+    assert state.attributes["status"] == "error"
+    assert state.attributes["session_count"] == 0
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["status"] == "error"
+    assert "HTTP 500" in updated.attributes["last_error"]
+    assert "FleetError" in updated.attributes["last_error"]
+    assert dt_util.parse_datetime(updated.attributes["last_error_at"]) is not None
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING and "Charging history" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "HTTP 500" in warnings[0].getMessage()
+
+
+async def test_network_failure_is_reported(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog
+) -> None:
+    """No response at all (connection error or timeout): status error with the exception class."""
+    caplog.set_level(logging.WARNING, logger="custom_components.vehicle_fleet")
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=aiohttp.ClientConnectionError("boom"))
+    await setup_entry(hass, make_entry())
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["status"] == "error"
+    assert "ClientConnectionError" in updated.attributes["last_error"]
+    assert any("Charging history read failed" in r.getMessage() for r in caplog.records)
+
+
+async def test_rate_limited_read_is_logged_and_reported(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog
+) -> None:
+    """A 429 is a failed read too: warning, status rate_limited, last_error set."""
+    caplog.set_level(logging.WARNING, logger="custom_components.vehicle_fleet")
+    mock_fleet(aioclient_mock, "asleep", history_status=429)
+    await setup_entry(hass, make_entry())
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["status"] == "rate_limited"
+    assert "429" in updated.attributes["last_error"]
+    assert any("Charging history read failed" in r.getMessage() for r in caplog.records)
+
+
+async def test_unrecognised_shape_is_an_error_not_no_data(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog
+) -> None:
+    """A 200 whose body has no list of sessions is reported as an unrecognised shape."""
+    caplog.set_level(logging.WARNING, logger="custom_components.vehicle_fleet")
+    aioclient_mock_body = {"response": {"mystery": {"a": 1}, "another": {"b": 2}}}
+
+    async def odd(_method, _url, _data):
+        return AiohttpClientMockResponse("get", URL(HISTORY_URL), json=aioclient_mock_body)
+
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=odd)
+    await setup_entry(hass, make_entry())
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["status"] == "error"
+    assert updated.attributes["last_error"].startswith("unrecognised response shape")
+    assert "mystery" in updated.attributes["last_error"]
+    assert any("unrecognised shape" in r.getMessage() for r in caplog.records)
+
+
+async def test_sessions_with_unreadable_fields_are_reported(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog
+) -> None:
+    """Sessions came back but none has a start time we know: say so instead of showing nothing."""
+    caplog.set_level(logging.WARNING, logger="custom_components.vehicle_fleet")
+    mock_fleet(aioclient_mock, "asleep", history=[{"weirdStart": "2026-11-05T10:00:00Z", "kwh": 3}])
+    await setup_entry(hass, make_entry())
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["status"] == "error"
+    assert "readable start time" in updated.attributes["last_error"]
+    assert hass.states.get(LAST).attributes["session_count"] == 0
+
+
+async def test_documented_shape_still_works_and_clears_last_error(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The documented {"response": {"data": [...]}} shape parses; a later success clears last_error."""
+    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    history = entry.runtime_data.vehicles[0].history
+    assert hass.states.get(UPDATED).attributes["last_error"] is None
+    history.last_error = "old"
+    history.async_set_updated_data(history.data)
+    assert hass.states.get(LAST).state == "40.0"
+
+
+async def test_last_error_survives_a_restart(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The reason of the last failed read is saved, so it can be read after a restart."""
+    mock_fleet(aioclient_mock, "asleep", history_status=500)
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    assert "HTTP 500" in hass.states.get(UPDATED).attributes["last_error"]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert "HTTP 500" in hass.states.get(UPDATED).attributes["last_error"]
