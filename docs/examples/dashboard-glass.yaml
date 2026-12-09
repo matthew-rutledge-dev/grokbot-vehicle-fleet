@@ -477,7 +477,7 @@ sections:
       - unavailable
       - unknown
     content: |-
-      {% set la = state_attr('device_tracker.example_car_location','latitude') %} {% set lo = state_attr('device_tracker.example_car_location','longitude') %} {% if la is not none and lo is not none %} [Google Maps](https://www.google.com/maps/search/?api=1&query={{ la }},{{ lo }}) &nbsp;·&nbsp; [Waze](https://waze.com/ul?ll={{ la }},{{ lo }}&navigate=yes) &nbsp;·&nbsp; [Apple Maps](https://maps.apple.com/?ll={{ la }},{{ lo }}&q=Car) {% set dh = distance('device_tracker.example_car_location','zone.home') %} {% if dh is number %}
+      {% set la = state_attr('device_tracker.example_car_location','latitude') | float %} {% set lo = state_attr('device_tracker.example_car_location','longitude') | float %} {% if la is not none and lo is not none %} [Google Maps](https://www.google.com/maps/search/?api=1&query={{ la }},{{ lo }}) &nbsp;·&nbsp; [Waze](https://waze.com/ul?ll={{ la }},{{ lo }}&navigate=yes) &nbsp;·&nbsp; [Apple Maps](https://maps.apple.com/?ll={{ la }},{{ lo }}&q=Car) {% set dh = distance('device_tracker.example_car_location','zone.home') %} {% if dh is number %}
       {{ dh | round(1) }} mi from home{% endif %} {% endif %}
 - type: grid
   cards:

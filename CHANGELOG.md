@@ -1,8 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.9.10
 
-Docs and examples only. No integration or MCP code changes, no new entities, no commands, no wakes.
+Review fixes for the error-text sanitiser and the glass dashboard example. No new entities, no command tools, no wakes.
+
+Home Assistant:
+- **No placeholder split by a length cap.** The 200-character excerpt cap and the 260-character reason cap could cut inside a placeholder such as `<vin>`, leaving a fragment like `<vi`. If a cut lands inside a `<...>` placeholder, it now moves back to just before the `<`. The shared helper is `cut_text` in `sanitize.py`.
+- **`redact` no longer cuts.** Its docstring said it does not cut the text, but it applied the 260-character cap. The cap is now only in `sanitise_reason` and `error_excerpt`, the two callers that produce capped output. `redact` itself returns the full redacted text.
+- **Dashboard example.** In the map Markdown card of `docs/examples/dashboard-glass.yaml`, the latitude and longitude are passed through `| float`. Note: Jinja's `float` turns a missing value into `0.0`, so if the tracker has no coordinates the links would point at `0, 0` instead of being left out.
+- **Tests.** New tests for the placeholder-safe cut. `tests/ha/test_example_dashboard.py` now skips the `button.press` service name and `zone.home` by exact name instead of by prefix, checks the full-VIN pattern case-insensitively, and scans the preview PNG's text and metadata chunks (and its raw bytes) for VIN, URL, IP and host-name patterns.
+
+Docs and examples (from the glass dashboard example):
 
 - **Glass dashboard example.** `docs/examples/dashboard-glass.yaml` is a Tesla view in a dark, frosted-glass style, built from core Home Assistant cards only (no HACS card needed): status gauge, charging, a "Recent charge sessions" bar list from `sensor.<car>_last_charge_session`, Wall Connector, location and trip, climate and seats, doors and tires, controls, and API usage. Placeholder entity ids (`example_car`). Command tiles keep their confirmation; tiles for entities that may not exist are hidden by `visibility`, and buttons only when `unavailable`.
 - **Theme.** `docs/examples/themes/vehicle_fleet_glass.yaml` (dark mode) sets the card, background, header and sidebar variables, including `ha-card-backdrop-filter`. Dialogs keep an opaque background.
