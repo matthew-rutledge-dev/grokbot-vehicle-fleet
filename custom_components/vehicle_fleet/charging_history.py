@@ -188,6 +188,10 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_fetch: datetime | None = None
         self._backoff_until: datetime | None = None
         self._unplug_due: datetime | None = None
+        # When a read was last attempted (any outcome), for the 15-minute gap.
+        self._last_attempt: datetime | None = None
+        # Counts the unplugs scheduled; a read only clears an unplug it started after.
+        self._unplug_seq = 0
         self._sessions: list[dict[str, Any]] = []
         self._logged_off = False
         self._prev_charging_state: Any = None
@@ -227,6 +231,7 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return dt_util.parse_datetime(raw) if isinstance(raw, str) else None
 
         self.last_fetch = when("last_fetch")
+        self._last_attempt = when("last_attempt")
         until = when("retry_after")
         if until is not None and until > dt_util.utcnow():
             # A restart must not skip a back-off that is still running.
@@ -246,6 +251,7 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._store.async_save(
             {
                 "last_fetch": self.last_fetch.isoformat() if self.last_fetch else None,
+                "last_attempt": self._last_attempt.isoformat() if self._last_attempt else None,
                 "retry_after": self._backoff_until.isoformat() if self._backoff_until else None,
                 "unplug_due": self._unplug_due.isoformat() if self._unplug_due else None,
                 "sessions": self._sessions,
@@ -256,26 +262,37 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # Reads ----------------------------------------------------------------
 
     def _due(self, now: datetime) -> bool:
-        """True when a read is due. Pure: looks only at the saved times."""
+        """True when a read is due. Pure: looks only at the saved times.
+
+        Never within 15 minutes of the last attempt, answered or not (a 429 or an
+        error with a short Retry-After must not cause a second billed attempt), and
+        never inside a back-off.
+        """
         if self.disabled:
             return False
         if self._backoff_until is not None and now < self._backoff_until:
             return False
+        last_attempt = self._last_attempt
+        if last_attempt is None:
+            # Saved by 0.9.4, which did not record attempts: the last read counts.
+            last_attempt = self.last_fetch
+        if last_attempt is not None and now - last_attempt < HISTORY_MIN_GAP:
+            return False
         if self.last_fetch is None:
             return True
-        age = now - self.last_fetch
-        if age >= HISTORY_REFRESH_INTERVAL:
+        if now - self.last_fetch >= HISTORY_REFRESH_INTERVAL:
             return True
-        return (
-            self._unplug_due is not None
-            and now >= self._unplug_due
-            and age >= HISTORY_MIN_GAP
-        )
+        return self._unplug_due is not None and now >= self._unplug_due
 
     async def _async_update_data(self) -> dict[str, Any]:
         now = dt_util.utcnow()
         if not self._due(now):
             return self._data()
+        unplug_seq = self._unplug_seq
+        # Recorded before the call, and saved right away, so a restart (or a crash)
+        # during the call still knows an attempt was made.
+        self._last_attempt = now
+        await self._async_save()
         try:
             records = await self.client.charging_history(self.vin, HISTORY_MAX_SESSIONS)
         except FleetAuthError as err:
@@ -285,27 +302,33 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.status = STATUS_RATE_LIMITED
             LOGGER.debug("Charging history was rate limited; keeping the last sessions")
         except FleetError as err:
-            self._handle_error(err, now)
+            self._handle_error(err, now, unplug_seq)
         else:
             self.calls += 1
             self._sessions = shape_sessions(records, location=self.location)
             self.status = STATUS_OK if self._sessions else STATUS_NO_DATA
-            self._finish_read(now)
+            self._finish_read(now, unplug_seq)
         await self._async_save()
         return self._data()
 
-    def _finish_read(self, now: datetime) -> None:
-        """A read that got an answer: next one is a day away; the unplug is covered."""
+    def _finish_read(self, now: datetime, unplug_seq: int) -> None:
+        """A read that got an answer: next one is a day away.
+
+        The pending unplug is cleared only if it was scheduled before this read
+        started (same sequence number). An unplug that arrived while the read was
+        in flight is kept, so it still gets its own read later.
+        """
         self.last_fetch = now
         self._backoff_until = None
-        self._unplug_due = None
+        if self._unplug_seq == unplug_seq:
+            self._unplug_due = None
 
-    def _handle_error(self, err: FleetError, now: datetime) -> None:
+    def _handle_error(self, err: FleetError, now: datetime, unplug_seq: int) -> None:
         if err.status == 404:
             # Tesla has no history: not an error, ask again tomorrow.
             self._sessions = []
             self.status = STATUS_NO_DATA
-            self._finish_read(now)
+            self._finish_read(now, unplug_seq)
         elif err.status in (403, 412):
             self.status = STATUS_MISSING_SCOPE if err.status == 403 else STATUS_UNSUPPORTED
             if not self._logged_off:
@@ -369,6 +392,7 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Ask for one read a little after the car unplugged (no extra reads on a flap)."""
         if self.disabled or self._unplug_due is not None:
             return
+        self._unplug_seq += 1
         self._unplug_due = dt_util.utcnow() + HISTORY_UNPLUG_DELAY
         self.hass.async_create_task(self._async_save())
         if self._cancel_timer is not None:

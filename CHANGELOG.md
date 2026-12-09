@@ -10,6 +10,15 @@ MCP server: five new opt-in command tools for Tesla's Parental Controls (tool co
 - **PIN.** New `TESLA_FLEET_PARENTAL_PIN` (4 digits), read at send time for activate and deactivate only. Never a tool argument, never logged or shown (previews show a placeholder), scrubbed from every command result and error and from stderr.
 - Docs: README, the commands, in-car and boundary skills and the in-car guide note the proxy requirement. The README tool-count line is corrected to the current numbers.
 
+## 0.9.5
+
+Home Assistant follow-ups to the 0.9.4 charging history and `Retry-After` changes. No new entities, no MCP tool changes, no command tools, no wakes.
+
+Home Assistant:
+- **15-minute gap counts attempts.** Charging history now records and saves the time of the last attempt, answered or not, and never makes two attempts within 15 minutes. Before, only answered reads counted, so a 429 with a short `Retry-After` followed by an unplug could cause a second billed attempt about 11 minutes later. Saved data from 0.9.4 has no attempt time; the last read time is used instead.
+- **Unplug during a read is kept.** A finished read cleared any pending unplug, including one that arrived while the request was in flight. It now clears the pending unplug only if it was scheduled before the read started (a sequence counter), so an unplug that arrives during a read still gets its own read.
+- **Huge `Retry-After` digit strings.** `Retry-After` in seconds with more than 9 digits is treated as the 24-hour maximum instead of being converted (Python refuses very long digit strings with a `ValueError`).
+
 ## 0.9.4
 
 Home Assistant: a charging-history sensor for a chart card, and a `Retry-After` fix. No MCP tool changes (tool counts unchanged: 32 read-only, 73 with commands on, 77 with both opt-ins), no command tools, no wakes.

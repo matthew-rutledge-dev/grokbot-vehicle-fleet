@@ -24,6 +24,7 @@ from .const import (
     HTTP_TIMEOUT,
     LOGGER,
     REGION_BASE_URLS,
+    RETRY_AFTER_MAX_DIGITS,
     RETRY_AFTER_MAX_S,
     RETRY_AFTER_MIN_S,
 )
@@ -45,12 +46,17 @@ def parse_retry_after(value: str | None, now: datetime | None = None) -> int | N
     The header is either whole seconds ("120") or an HTTP-date. A date becomes the
     number of seconds from now, clamped to 1 minute .. 24 hours (a date in the past
     or a clock that is off cannot cause a hot loop or a days-long silence). Plain
-    seconds are returned as sent; callers apply their own limits.
+    seconds are returned as sent (a digit string longer than 9 digits is the
+    24-hour maximum); callers apply their own limits.
     """
     if not value:
         return None
     value = value.strip()
     if value.isascii() and value.isdigit():
+        # Python refuses to convert very long digit strings (ValueError), and a
+        # value this long is far above any clamp: treat it as the 24-hour maximum.
+        if len(value) > RETRY_AFTER_MAX_DIGITS:
+            return RETRY_AFTER_MAX_S
         return int(value)
     try:
         when = parsedate_to_datetime(value)

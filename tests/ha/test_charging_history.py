@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from aiohttp import web
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
@@ -20,10 +23,10 @@ from custom_components.vehicle_fleet.charging_history import (
     shape_session,
     shape_sessions,
 )
-from custom_components.vehicle_fleet.const import EVENT_WALL_CONNECTOR_SESSION
+from custom_components.vehicle_fleet.const import DOMAIN, EVENT_WALL_CONNECTOR_SESSION
 from custom_components.vehicle_fleet.sensor import LastChargeSessionSensor
 
-from .conftest import VIN, calls_to, make_entry, mock_fleet, setup_entry
+from .conftest import BASE, VIN, calls_to, make_entry, mock_fleet, setup_entry
 
 LAST = "sensor.example_car_last_charge_session"
 UPDATED = "sensor.example_car_charging_history_updated"
@@ -490,3 +493,116 @@ def test_parse_retry_after_http_date_is_clamped() -> None:
     assert parse_retry_after("Tue Dec  8 12:40:00 2026", NOW) == 40 * 60
     # Without a clock argument it uses the real one: a far-future date is the 24 hour cap.
     assert parse_retry_after("Wed, 01 Jan 2200 00:00:00 GMT") == 24 * 3600
+
+
+# Follow-ups from the 0.9.4 review (0.9.5) ------------------------------------
+
+
+async def test_short_429_then_unplug_does_not_retry_within_15_minutes(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """A 429 with a short Retry-After plus an unplug: no second attempt before 15 minutes."""
+    mock_fleet(aioclient_mock, "asleep", history_status=429, history_headers={"Retry-After": "60"})
+    entry = make_entry(token_ttl=LONG)
+    await setup_entry(hass, entry)
+    assert len(history_calls(aioclient_mock)) == 1  # the setup attempt, answered 429
+    history = entry.runtime_data.vehicles[0].history
+
+    hass.bus.async_fire(EVENT_WALL_CONNECTOR_SESSION, {"event": "unplugged", "vin": VIN})
+    await hass.async_block_till_done()
+    assert history.unplug_pending is True
+
+    # The unplug timer fires about 10 minutes later, after the 60 s back-off, but the
+    # last attempt was only about 10 minutes ago: no second billed attempt.
+    freezer.tick(timedelta(minutes=10, seconds=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    await tick(hass, freezer, 0.4)
+    assert len(history_calls(aioclient_mock)) == 1
+
+    # After 15 minutes from the attempt the pending unplug is read once.
+    await tick(hass, freezer, 1)
+    assert len(history_calls(aioclient_mock)) == 2
+
+
+async def test_failed_attempt_time_survives_a_restart(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """The attempt time of a 429 is saved, so a reload inside 15 minutes does not try again."""
+    mock_fleet(aioclient_mock, "asleep", history_status=429, history_headers={"Retry-After": "60"})
+    entry = make_entry(token_ttl=LONG)
+    await setup_entry(hass, entry)
+    assert len(history_calls(aioclient_mock)) == 1
+    await tick(hass, freezer, 0.1)  # past the 60 s back-off, inside the 15-minute gap
+
+    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert history_calls(aioclient_mock) == []
+    await tick(hass, freezer, 1.25)
+    assert len(history_calls(aioclient_mock)) == 1
+
+
+async def test_unplug_during_a_read_is_not_lost(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """An unplug that arrives while a read is in flight still gets its own read later."""
+    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
+    await setup_entry(hass, make_entry(token_ttl=LONG))
+    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
+    await tick(hass, freezer, 25)  # the daily read happens in here
+    assert len(history_calls(aioclient_mock)) == 1
+
+    # Now a read that is still waiting for Tesla's answer when the car unplugs.
+    gate = asyncio.Event()
+
+    async def slow(_request):
+        await gate.wait()
+        return web.json_response({"response": {"data": [record(5)]}})
+
+    mock_fleet(aioclient_mock, "asleep")
+    aioclient_mock.get(f"{BASE}/api/1/dx/charging/history", side_effect=slow)
+    history = None
+    for vehicle in hass.config_entries.async_entries(DOMAIN)[0].runtime_data.vehicles:
+        history = vehicle.history
+    await tick(hass, freezer, 24.5)
+    assert len(history_calls(aioclient_mock)) == 1  # in flight
+
+    hass.bus.async_fire(EVENT_WALL_CONNECTOR_SESSION, {"event": "unplugged", "vin": VIN})
+    await hass.async_block_till_done()
+    assert history.unplug_pending is True
+    gate.set()
+    await hass.async_block_till_done()
+    assert history.unplug_pending is True  # the finished read did not clear it
+
+    # It is read once the unplug delay and the 15-minute gap are over.
+    mock_fleet(aioclient_mock, "asleep", history=[record(5), record(6)])
+    await tick(hass, freezer, 1.25)
+    assert len(history_calls(aioclient_mock)) == 1
+    assert history.unplug_pending is False
+
+
+async def test_unplug_before_a_read_is_cleared_by_it(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """An unplug scheduled before the read started is covered by that read."""
+    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
+    entry = make_entry(token_ttl=LONG)
+    await setup_entry(hass, entry)
+    history = entry.runtime_data.vehicles[0].history
+    hass.bus.async_fire(EVENT_WALL_CONNECTOR_SESSION, {"event": "unplugged", "vin": VIN})
+    await hass.async_block_till_done()
+    assert history.unplug_pending is True
+    await tick(hass, freezer, 1.25)
+    assert len(history_calls(aioclient_mock)) == 2  # setup read, then the unplug read
+    assert history.unplug_pending is False
+    await tick(hass, freezer, 3)
+    assert len(history_calls(aioclient_mock)) == 2  # no extra read
+
+
+def test_parse_retry_after_huge_digit_string_is_the_max() -> None:
+    """A digit string longer than 9 digits is the 24-hour maximum, and never raises."""
+    assert parse_retry_after("999999999") == 999999999  # 9 digits: returned as sent
+    assert parse_retry_after("1000000000") == 24 * 3600
+    assert parse_retry_after("0" * 5000) == 24 * 3600
+    assert parse_retry_after("9" * 5000) == 24 * 3600

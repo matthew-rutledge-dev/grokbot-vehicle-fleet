@@ -1,4 +1,4 @@
-# Home Assistant integration: `vehicle_fleet` (0.9.4)
+# Home Assistant integration: `vehicle_fleet` (0.9.5)
 
 A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Display name: **Vehicle Fleet**. Works with Tesla vehicles through the official Fleet API, using your own developer application. It is a separate Python package and shares no runtime code with the Node MCP server in `mcp/vehicle-fleet/`; the two share only the version number.
 
@@ -111,8 +111,8 @@ Note: some older cars (pre-2021 Model S/X) may not fall asleep while their data 
 When it is read (never per query, never per dashboard view, never to keep a car awake):
 
 - Once a day per car (24 hours after the last answered read; a free hourly check decides, so it can be up to an hour late).
-- Once about 10 minutes after the car unplugs (the charge state goes to Disconnected, or the Wall Connector reports the car left). Never twice within 15 minutes, however often the cable flaps.
-- Not at all after a restart if the last read was less than a day ago: the time of the last read, the back-off and the sessions are saved.
+- Once about 10 minutes after the car unplugs (the charge state goes to Disconnected, or the Wall Connector reports the car left). Never twice within 15 minutes, however often the cable flaps. The 15 minutes count from the last attempt, whatever its answer, so a 429 or an error does not lead to a quick second attempt. An unplug that arrives while a read is in flight keeps its own read.
+- Not at all after a restart if the last read was less than a day ago: the time of the last read, the time of the last attempt, the back-off and the sessions are saved.
 
 Answers: `403` (token lacks the scope) turns the feature off until the integration reloads (a warning is logged once and the entities go unavailable); `412` (not supported) does the same; `429` backs off for `Retry-After` (a number of seconds or an HTTP-date, clamped to 1 minute to 24 hours; one hour when absent), saved across restarts; `404` means no data (the entities show no session and the next read is a day away); any other error waits an hour.
 
