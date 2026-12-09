@@ -31,6 +31,7 @@ You need the same things as the MCP plugin (see the main README, "Before you sta
 2. Enter your application's client ID and client secret (stored by Home Assistant's *Application credentials*).
 3. Sign in and approve the scopes (including `energy_device_data`, for Wall Connector live status). Home Assistant stores the refresh token and refreshes the access token itself. If you installed this integration before 0.8.8, sign in again once so the new scope is granted; the Fleet API application at developer.tesla.com must also have the Energy Product Information scope enabled.
 4. Pick the region, or **Auto-detect** (asks `/api/1/users/region` on the North America then Europe endpoint, the same as the MCP server; a reply is used only if it is a Fleet API host).
+5. Optional: add a dashboard. The integration does not create one. Copy [examples/dashboard.yaml](examples/dashboard.yaml) (plain look), or [examples/dashboard-glass.yaml](examples/dashboard-glass.yaml) with the theme [examples/themes/vehicle_fleet_glass.yaml](examples/themes/vehicle_fleet_glass.yaml) (dark glass look, core cards only), into a dashboard's raw configuration and replace `example_car` with your car's device name. For the theme, save it in your `themes/` folder, run `frontend.reload_themes` and select it on the view.
 
 ## How polling works (no wake, no billed reads while asleep)
 
