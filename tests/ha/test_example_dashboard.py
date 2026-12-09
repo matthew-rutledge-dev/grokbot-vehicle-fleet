@@ -123,3 +123,52 @@ def test_glass_theme_is_dark_mode_core_variables() -> None:
         assert key in dark
     # dialogs and pickers use card-background-color, so it must stay opaque
     assert not dark["card-background-color"].startswith("rgba")
+
+
+def _maps_template() -> str:
+    view = yaml.safe_load((EXAMPLES / "dashboard-glass.yaml").read_text(encoding="utf-8"))
+
+    def walk(node):
+        yield node
+        for child in node.get("cards", []) or []:
+            yield from walk(child)
+
+    for section in view["sections"]:
+        for card in walk(section):
+            if card.get("title") == "Open in a maps app":
+                return card["content"]
+    raise AssertionError("map links card not found")
+
+
+async def test_map_links_are_left_out_without_valid_coordinates(hass: HomeAssistant) -> None:
+    """Rendered with Home Assistant's own templates, so `float(none)` behaves as on HAOS.
+
+    Expected: links only when both latitude and longitude are numbers. A missing
+    value (None), a non-numeric value ("unavailable") or one missing coordinate
+    leaves the links out instead of pointing them at 0, 0.
+    """
+    from homeassistant.helpers.template import Template
+
+    content = _maps_template()
+    assert "float(none)" in content
+    tracker = "device_tracker.example_car_location"
+    hass.states.async_set("zone.home", "zoning", {"latitude": 40.0, "longitude": -74.0})
+
+    def render(attrs: dict) -> str:
+        hass.states.async_set(tracker, "not_home", attrs)
+        return Template(content, hass).async_render(parse_result=False)
+
+    valid = render({"latitude": 40.5, "longitude": -74.25})
+    assert "Google Maps" in valid and "query=40.5,-74.25" in valid
+
+    for attrs in (
+        {},  # missing
+        {"latitude": None, "longitude": None},
+        {"latitude": "unavailable", "longitude": "unavailable"},  # non-numeric
+        {"latitude": 40.5},  # only one coordinate
+        {"longitude": -74.25},
+    ):
+        out = render(attrs)
+        assert "Google Maps" not in out, attrs
+        assert "Waze" not in out and "Apple Maps" not in out, attrs
+        assert "0.0,0.0" not in out and "query=0" not in out, attrs
