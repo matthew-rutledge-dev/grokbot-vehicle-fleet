@@ -41,9 +41,10 @@ def _redact_bare_token(match: re.Match[str]) -> str:
 
 
 def redact(text: Any) -> str:
-    """Redact URLs, VINs and tokens and collapse whitespace, without cutting the text.
+    """Redact URLs, VINs and tokens and collapse whitespace. Does not cut the text.
 
-    Use this before any length cap: a cap applied first can split a VIN, URL or
+    Length caps are applied by the callers (``sanitise_reason``, ``error_excerpt``)
+    with ``cut_text``, after this runs: a cap applied first can split a VIN, URL or
     token so the patterns no longer match the pieces.
     """
     out = str(text)
@@ -53,10 +54,30 @@ def redact(text: Any) -> str:
     out = _BARE_TOKEN_KV_RE.sub(_redact_bare_token, out)
     out = _JWT_RE.sub("<redacted>", out)
     out = _VIN_RE.sub("<vin>", out)
-    out = " ".join(out.split())
-    return out[:MAX_REASON]
+    return " ".join(out.split())
+
+
+# A placeholder the redaction wrote, such as "<vin>", "<url>" or "<redacted>".
+_PLACEHOLDER_RE = re.compile(r"<[a-z]+>")
+
+
+def cut_text(text: str, limit: int, ellipsis: str = "") -> str:
+    """Cut ``text`` to ``limit`` characters without splitting a "<...>" placeholder.
+
+    ``ellipsis`` is appended when something was cut and counts toward ``limit``.
+    If the cut would land inside a placeholder, it is moved back to just before
+    the "<", so the output never ends in a fragment such as "<vin".
+    """
+    if len(text) <= limit:
+        return text
+    keep = max(limit - len(ellipsis), 0)
+    for match in _PLACEHOLDER_RE.finditer(text):
+        if match.start() < keep < match.end():
+            keep = match.start()
+            break
+    return text[:keep] + ellipsis
 
 
 def sanitise_reason(text: Any) -> str:
     """A short reason safe to log or show: no URLs, VINs or bearer tokens."""
-    return redact(text)[:MAX_REASON]
+    return cut_text(redact(text), MAX_REASON)

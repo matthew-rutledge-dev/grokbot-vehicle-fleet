@@ -19,7 +19,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import aiohttp
 
-from .sanitize import redact
+from .sanitize import cut_text, redact
 from .const import (
     AUTO_DETECT_REGIONS,
     BASE_URL_PATTERN,
@@ -84,8 +84,7 @@ def error_excerpt(raw: str | None, limit: int = ERROR_EXCERPT_CHARS) -> str:
     """
     if not raw:
         return ""
-    text = redact(raw)
-    return text if len(text) <= limit else text[: limit - 1] + "\u2026"
+    return cut_text(redact(raw), limit, "\u2026")
 
 
 def _with_excerpt(message: str, excerpt: str) -> str:

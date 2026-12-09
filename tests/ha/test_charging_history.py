@@ -1323,3 +1323,64 @@ async def test_sessions_skipped_reset_after_http_and_network_errors(
     mock_fleet(aioclient_mock, "asleep", history_side_effect=aiohttp.ClientConnectionError("boom"))
     await tick(hass, freezer, 25)
     assert hass.states.get(UPDATED).attributes["sessions_skipped"] == 0
+
+
+# Review nits for 0.9.10 -------------------------------------------------------
+
+
+def test_redact_does_not_cut_the_text() -> None:
+    from custom_components.vehicle_fleet.sanitize import redact
+
+    text = "word " * 200
+    assert len(redact(text)) > MAX_REASON
+    assert redact(text) == " ".join(text.split())
+
+
+def test_sanitise_reason_and_excerpt_still_cap() -> None:
+    from custom_components.vehicle_fleet.api import error_excerpt
+
+    assert len(sanitise_reason("x " * 1000)) <= MAX_REASON
+    assert len(error_excerpt("y " * 1000)) <= 200
+
+
+def test_cut_never_splits_a_placeholder() -> None:
+    from custom_components.vehicle_fleet.sanitize import cut_text
+
+    for placeholder in ("<vin>", "<url>", "<redacted>"):
+        text = "a" * 196 + placeholder + "b" * 50
+        start, end = 196, 196 + len(placeholder)
+        for limit in range(start - 2, end + 3):
+            out = cut_text(text, limit)
+            assert len(out) <= limit
+            # no partial placeholder: every "<" that is kept is closed by a ">"
+            assert out.count("<") == out.count(">"), (placeholder, limit, out[-12:])
+            if start < limit < end:
+                assert out == "a" * start, (placeholder, limit)
+
+
+def test_cut_with_ellipsis_never_splits_a_placeholder() -> None:
+    from custom_components.vehicle_fleet.sanitize import cut_text
+
+    text = "a" * 196 + "<vin>" + "b" * 50
+    for limit in range(195, 204):
+        out = cut_text(text, limit, "\u2026")
+        assert len(out) <= limit
+        assert out.count("<") == out.count(">"), (limit, out[-12:])
+
+
+def test_excerpt_cut_inside_vin_placeholder_backs_up() -> None:
+    from custom_components.vehicle_fleet.api import error_excerpt
+
+    # After redaction the body is "<vin>" starting at index 196; the excerpt keeps
+    # 199 characters before its ellipsis, which would land inside "<vin>".
+    raw = "x" * 195 + " 5YJ000000EXAMPLE1 " + "y" * 100
+    out = error_excerpt(raw)
+    assert out == "x" * 195 + " \u2026"
+    assert "<" not in out
+
+
+def test_sanitise_reason_cut_inside_placeholder_backs_up() -> None:
+    raw = "x" * (MAX_REASON - 4) + " 5YJ000000EXAMPLE1 " + "y" * 100
+    out = sanitise_reason(raw)
+    assert out == "x" * (MAX_REASON - 4) + " "
+    assert "<" not in out
