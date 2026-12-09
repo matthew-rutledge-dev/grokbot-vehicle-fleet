@@ -115,16 +115,22 @@ sections:
     heading: Charging
     heading_style: title
     icon: mdi:ev-station
+  # The "Commands not available" note is shown when lock.<car>_lock is missing or
+  # unavailable. That lock exists only when commands are enabled, so this means
+  # commands are off or unavailable (it can also show briefly if the lock is
+  # unavailable for another reason).
   - type: markdown
-    content: <ha-icon icon="mdi:ev-station"></ha-icon> **Charging commands**<br>Commands off
+    content: <ha-icon icon="mdi:ev-station"></ha-icon> **Charging commands**<br>Commands not available (off or unavailable)
     tap_action:
       action: none
     hold_action:
       action: none
     visibility:
     - condition: state
-      entity: binary_sensor.vehicle_fleet_commands_available
-      state: 'off'
+      entity: lock.example_car_lock
+      state:
+      - unavailable
+      - unknown
   - type: tile
     entity: sensor.example_car_charging
     name: Charging state
@@ -375,6 +381,12 @@ sections:
       name: Circuit board temperature
     - entity: sensor.example_wall_connector_fault_state
       name: Fault code
+    - entity: sensor.example_wall_connector_charger_status
+      name: Charger status
+    - entity: binary_sensor.example_wall_connector_fault
+      name: Fault
+    - entity: sensor.example_wall_connector_last_session_vehicle
+      name: Last session car (last 6)
 - type: grid
   column_span: 2
   cards:
@@ -466,6 +478,36 @@ sections:
         state_not:
         - unavailable
         - unknown
+    - type: tile
+      entity: device_tracker.example_car_destination
+      name: Destination
+      icon: mdi:map-marker-star
+      visibility:
+      - condition: state
+        entity: device_tracker.example_car_destination
+        state_not:
+        - unavailable
+        - unknown
+    - type: tile
+      entity: sensor.example_car_gear
+      name: Gear
+      icon: mdi:car-shift-pattern
+      visibility:
+      - condition: state
+        entity: sensor.example_car_gear
+        state_not:
+        - unavailable
+        - unknown
+    - type: tile
+      entity: sensor.example_car_heading
+      name: Heading
+      icon: mdi:compass-outline
+      visibility:
+      - condition: state
+        entity: sensor.example_car_heading
+        state_not:
+        - unavailable
+        - unknown
   - type: markdown
     title: Open in a maps app
     grid_options:
@@ -485,16 +527,22 @@ sections:
     heading: Climate & seats
     heading_style: title
     icon: mdi:air-conditioner
+  # The "Commands not available" note is shown when lock.<car>_lock is missing or
+  # unavailable. That lock exists only when commands are enabled, so this means
+  # commands are off or unavailable (it can also show briefly if the lock is
+  # unavailable for another reason).
   - type: markdown
-    content: <ha-icon icon="mdi:air-conditioner"></ha-icon> **Climate & seats**<br>Commands off
+    content: <ha-icon icon="mdi:air-conditioner"></ha-icon> **Climate & seats**<br>Commands not available (off or unavailable)
     tap_action:
       action: none
     hold_action:
       action: none
     visibility:
     - condition: state
-      entity: binary_sensor.vehicle_fleet_commands_available
-      state: 'off'
+      entity: lock.example_car_lock
+      state:
+      - unavailable
+      - unknown
   - type: tile
     entity: climate.example_car_climate
     name: Cabin climate
@@ -728,18 +776,26 @@ sections:
     content: Every tap asks first. Commands only work while the car is awake.
     visibility:
     - condition: state
-      entity: binary_sensor.vehicle_fleet_commands_available
-      state: 'on'
+      entity: lock.example_car_lock
+      state_not:
+      - unavailable
+      - unknown
+  # The "Commands not available" note is shown when lock.<car>_lock is missing or
+  # unavailable. That lock exists only when commands are enabled, so this means
+  # commands are off or unavailable (it can also show briefly if the lock is
+  # unavailable for another reason).
   - type: markdown
-    content: <ha-icon icon="mdi:gesture-tap-button"></ha-icon> **Controls**<br>Commands off
+    content: <ha-icon icon="mdi:gesture-tap-button"></ha-icon> **Controls**<br>Commands not available (off or unavailable)
     tap_action:
       action: none
     hold_action:
       action: none
     visibility:
     - condition: state
-      entity: binary_sensor.vehicle_fleet_commands_available
-      state: 'off'
+      entity: lock.example_car_lock
+      state:
+      - unavailable
+      - unknown
   - type: tile
     entity: button.example_car_wake
     name: Wake car

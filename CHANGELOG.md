@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.11
+
+Review follow-ups. No new entities, no command tools, no wakes.
+
+Home Assistant:
+- **`cut_text` protects only our own placeholders.** It used to treat any `<lowercase>` text as a placeholder. It now protects only the placeholders the redaction writes: `<vin>`, `<url>` and `<redacted>` (`PLACEHOLDERS` in `sanitize.py`). Text such as `</body>` or `<html>` is cut like plain text.
+- **Placeholder at the start, longer than the limit.** When the text starts with a placeholder that does not fit, backing up would have returned an empty string. Without an ellipsis the plain cut is kept instead. With an ellipsis the result is just the ellipsis.
+- **Preview PNG check.** The PNG scan now also reads the decompressed zTXt and iTXt text and any bytes after IEND. An optional check for brand, host or personal terms reads a comma-separated list from the `PUBLIC_GATE_TERMS` environment variable and is skipped, with a reason, when it is unset. The list is not stored in the repository. Tests plant dummy terms (`example-brand`, `host.example.com`) in each chunk type and after IEND.
+- **Glass example "Commands off" notes.** The note now reads "Commands not available (off or unavailable)", and a comment explains that it is shown when `lock.<car>_lock` is missing or unavailable.
+- **Docs.** Setup step 5 in `docs/HOME-ASSISTANT.md` names "Developer tools → YAML → Reload themes" next to `frontend.reload_themes`. The README development section documents the optional `PUBLIC_GATE_TERMS`.
+
 ## 0.9.10
 
 Review fixes for the error-text sanitiser and the glass dashboard example. No new entities, no command tools, no wakes.
@@ -9,6 +20,9 @@ Home Assistant:
 - **`redact` no longer cuts.** Its docstring said it does not cut the text, but it applied the 260-character cap. The cap is now only in `sanitise_reason` and `error_excerpt`, the two callers that produce capped output. `redact` itself returns the full redacted text.
 - **Dashboard example.** In the map Markdown card of `docs/examples/dashboard-glass.yaml`, the latitude and longitude are passed through `| float(none)`, and the `is not none` guards are kept. A missing or non-numeric coordinate stays `none`, so the map links are left out instead of pointing at `0, 0` (plain `| float` would have turned it into `0.0`). A test renders the card with Home Assistant's templates for a missing value, a non-numeric value and a valid one.
 - **Tests.** New tests for the placeholder-safe cut. `tests/ha/test_example_dashboard.py` now skips the `button.press` service name and `zone.home` by exact name instead of by prefix, checks the full-VIN pattern case-insensitively, and scans the preview PNG's text and metadata chunks (and its raw bytes) for VIN, URL, IP and host-name patterns.
+
+- **Docs and examples kept in sync.** New `tests/ha/test_docs_sync.py` fails when the docs and the example dashboards drift. It sets up the integration in a test Home Assistant and reads back the entity ids it registers, then checks: every entity id in `docs/examples/dashboard.yaml` and `dashboard-glass.yaml` is one the integration creates (or is allowlisted with a reason); every entity the integration creates is shown in at least one example or listed as a known gap with a reason; every relative Markdown link in `README.md` and `docs/*.md` resolves, and both example dashboards and the glass theme are linked from `README.md` and `docs/HOME-ASSISTANT.md`; the version in the `docs/HOME-ASSISTANT.md` title equals `manifest.json` and the MCP package version.
+- **Drift fixed.** The glass example used `binary_sensor.vehicle_fleet_commands_available` for its "Commands off" notes. The integration does not create that entity, so those notes now look at `lock.<car>_lock`, which exists only when commands are enabled (missing or unavailable means commands are off). The plain example gained a charging history section (recent sessions bars, last charge session, history read) and tiles for odometer, connectivity status, service mode, showing cached values and data as of. The glass example gained the destination tracker, gear and heading tiles and the Wall Connector charger status, fault and last session car rows.
 
 Docs and examples (from the glass dashboard example):
 

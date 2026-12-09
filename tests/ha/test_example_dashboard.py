@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+
+import pytest
 from pathlib import Path
 
 import yaml
@@ -72,36 +74,59 @@ HOSTNAME = re.compile(
 )
 
 
-def _png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
+def _png_chunks(data: bytes) -> tuple[list[tuple[bytes, bytes]], bytes]:
+    """The PNG chunks, and any bytes that follow the IEND chunk."""
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     chunks, i = [], 8
-    while i < len(data):
+    while i + 8 <= len(data):
         length = int.from_bytes(data[i : i + 4], "big")
-        chunks.append((data[i + 4 : i + 8], data[i + 8 : i + 8 + length]))
+        kind = data[i + 4 : i + 8]
+        chunks.append((kind, data[i + 8 : i + 8 + length]))
         i += 12 + length
-    return chunks
+        if kind == b"IEND":
+            break
+    return chunks, data[i:]
 
 
 def _png_text_and_metadata(data: bytes) -> str:
-    """Text of the PNG text chunks (tEXt, zTXt, iTXt), decompressed where needed."""
+    """Text of the PNG text chunks (tEXt, zTXt, iTXt; compressed ones decompressed) and the bytes after IEND."""
     import zlib
 
+    chunks, trailing = _png_chunks(data)
     parts = []
-    for kind, body in _png_chunks(data):
+    for kind, body in chunks:
         if kind == b"tEXt":
             parts.append(body)
         elif kind == b"zTXt":
             parts.append(zlib.decompress(body.split(b"\x00", 1)[1][1:]))
         elif kind == b"iTXt":
-            keyword, rest = body.split(b"\x00", 1)
+            _keyword, rest = body.split(b"\x00", 1)
             compressed = rest[0] == 1
             rest = rest[2:]  # compression flag and method
             _language, rest = rest.split(b"\x00", 1)
             _translated, text = rest.split(b"\x00", 1)
             parts.append(zlib.decompress(text) if compressed else text)
-        elif kind in (b"eXIf",):
+        elif kind == b"eXIf":
             parts.append(body)
+    parts.append(trailing)
     return "\n".join(p.decode("utf-8", "replace") for p in parts)
+
+
+def _gate_terms() -> list[str]:
+    """Optional private terms from the PUBLIC_GATE_TERMS env var (comma-separated).
+
+    The list is deliberately not stored in the repository. When the variable is
+    unset the term check is skipped.
+    """
+    import os
+
+    return [t.strip() for t in os.environ.get("PUBLIC_GATE_TERMS", "").split(",") if t.strip()]
+
+
+def _found_terms(text: str, terms: list[str]) -> list[int]:
+    """Indexes (not values) of the terms that occur in ``text``, case-insensitive."""
+    lowered = text.lower()
+    return [i for i, term in enumerate(terms) if term.lower() in lowered]
 
 
 def test_glass_preview_png_has_no_private_text() -> None:
@@ -112,6 +137,61 @@ def test_glass_preview_png_has_no_private_text() -> None:
     for label, pattern in (("VIN", VIN), ("URL", URL), ("IP", IP), ("hostname", HOSTNAME)):
         assert not pattern.search(text), label
         assert not pattern.search(raw), label
+
+
+def test_glass_preview_png_has_no_gate_terms() -> None:
+    terms = _gate_terms()
+    if not terms:
+        pytest.skip(
+            "PUBLIC_GATE_TERMS is not set: the optional brand/host/personal-term check "
+            "is skipped (the term list is not stored in the repository)"
+        )
+    data = (EXAMPLES / "dashboard-glass-preview.png").read_bytes()
+    hits = set(_found_terms(_png_text_and_metadata(data), terms))
+    hits |= set(_found_terms(data.decode("latin-1"), terms))
+    assert not hits, f"preview PNG contains {len(hits)} configured gate term(s)"
+
+
+def _chunk(kind: bytes, body: bytes) -> bytes:
+    import zlib
+
+    return len(body).to_bytes(4, "big") + kind + body + zlib.crc32(kind + body).to_bytes(4, "big")
+
+
+def _png_with(extra: bytes = b"", trailing: bytes = b"") -> bytes:
+    """The shipped preview with one extra chunk before IEND and/or bytes after it."""
+    data = (EXAMPLES / "dashboard-glass-preview.png").read_bytes()
+    chunks, tail = _png_chunks(data)
+    assert not tail
+    out = data[:8]
+    for kind, body in chunks:
+        if kind == b"IEND":
+            out += extra
+        out += _chunk(kind, body)
+    return out + trailing
+
+
+def test_png_gate_catches_planted_terms_in_every_place() -> None:
+    import zlib
+
+    terms = ["example-brand", "host.example.com"]
+    planted = "made by example-brand at host.example.com"
+    variants = {
+        "tEXt": _png_with(_chunk(b"tEXt", b"Comment\x00" + planted.encode())),
+        "zTXt": _png_with(_chunk(b"zTXt", b"Comment\x00\x00" + zlib.compress(planted.encode()))),
+        "iTXt": _png_with(
+            _chunk(b"iTXt", b"Comment\x00\x00\x00\x00\x00" + planted.encode())
+        ),
+        "iTXt compressed": _png_with(
+            _chunk(b"iTXt", b"Comment\x00\x01\x00\x00\x00" + zlib.compress(planted.encode()))
+        ),
+        "trailing": _png_with(trailing=planted.encode()),
+    }
+    for where, data in variants.items():
+        text = _png_text_and_metadata(data)
+        assert _found_terms(text, terms) == [0, 1], where
+    clean = _png_text_and_metadata((EXAMPLES / "dashboard-glass-preview.png").read_bytes())
+    assert _found_terms(clean, terms) == []
 
 
 def test_glass_theme_is_dark_mode_core_variables() -> None:
