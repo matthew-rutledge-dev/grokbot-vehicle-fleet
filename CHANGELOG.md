@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Packaging only. No integration or MCP server code changes.
+
+- **Brand icon.** Added `custom_components/vehicle_fleet/brand/icon.png` (256 x 256) and `brand/icon@2x.png` (512 x 512), rendered from the project's own `assets/logo.svg` (a generic car with signal arcs). Home Assistant 2026.3 and newer shows these local brand images. No Tesla logo or trademark artwork is used.
+- **Validation.** New `.github/workflows/validate.yml` runs the HACS action (category `integration`, no ignored checks) and hassfest on every push, pull request, a weekly schedule and manual runs. The existing `ci.yml` is unchanged.
+- **Docs.** "Open your Home Assistant instance" HACS badge added to the README and `docs/HOME-ASSISTANT.md`. `docs/HOME-ASSISTANT.md` now opens with a disclaimer that the integration is unofficial and not affiliated with Tesla.
+
 ## 0.9.3
 
 Home Assistant fixes and one new flag. No command tools, no wakes. MCP server: `get_vehicle_status` also returns `serviceModePlus` (tool counts unchanged: 32 read-only, 73 with commands on, 77 with both opt-ins).
