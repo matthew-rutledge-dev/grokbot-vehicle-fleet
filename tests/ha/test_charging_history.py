@@ -5,6 +5,7 @@ from __future__ import annotations
 import aiohttp
 import asyncio
 import logging
+import pytest
 
 from yarl import URL
 
@@ -28,6 +29,7 @@ from custom_components.vehicle_fleet.charging_history import (
     clamp_wait,
     shape_session,
     shape_sessions,
+    ChargingHistoryCoordinator,
     extract_history_records,
     sanitise_reason,
     MAX_REASON,
@@ -735,7 +737,6 @@ def test_extract_history_records_shapes() -> None:
         ({"response": {"records": [rec]}}, 1),
         ({"response": {"chargingHistory": [rec]}}, 1),
         ({"response": {"data": []}}, 0),
-        ({"response": {}}, 0),
     ]
     for body, count in cases:
         records, _shape = extract_history_records(body)
@@ -870,3 +871,189 @@ async def test_last_error_survives_a_restart(
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert "HTTP 500" in hass.states.get(UPDATED).attributes["last_error"]
+
+
+# Review nits for 0.9.7 --------------------------------------------------------
+
+
+def test_dict_without_a_known_list_is_unrecognised() -> None:
+    """A dict with no list under a known key is unrecognised, not an empty history."""
+    for body in (
+        {"response": None},
+        {"response": {}},
+        {},
+        {"response": {"error": "bad request", "error_description": "nope"}},
+        {"response": {"history_items": [record(5)]}},  # a list under an unknown key
+        {"weird": [record(5)]},
+    ):
+        records, _shape = extract_history_records(body)
+        assert records is None, body
+    # A genuinely empty known list is still "no data".
+    for body in ({"response": {"data": []}}, {"data": []}, []):
+        records, _shape = extract_history_records(body)
+        assert records == [], body
+
+
+async def _setup_with_sessions(hass, aioclient_mock):
+    mock_fleet(aioclient_mock, "asleep", history=[record(5), record(6)])
+    entry = make_entry(token_ttl=LONG)
+    await setup_entry(hass, entry)
+    assert hass.states.get(LAST).attributes["session_count"] == 2
+    return entry
+
+
+async def _next_daily_read(hass, freezer, entry):
+    history = entry.runtime_data.vehicles[0].history
+    await history.async_refresh()
+    await hass.async_block_till_done()
+    return history
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"response": None},
+        {"response": {"error": "bad request"}},
+        {"response": {"history_items": []}},
+    ],
+)
+async def test_unrecognised_dict_keeps_sessions_and_sets_error(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    body: dict,
+) -> None:
+    """An unrecognised 200 body: status error, saved sessions kept, last_error set, retry in an hour."""
+    entry = await _setup_with_sessions(hass, aioclient_mock)
+    history = entry.runtime_data.vehicles[0].history
+    before_fetch = history.last_fetch
+
+    async def odd(_method, _url, _data):
+        return AiohttpClientMockResponse("get", URL(HISTORY_URL), json=body)
+
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=odd)
+    await tick(hass, freezer, 25)
+    await hass.async_block_till_done()
+    assert history.status == "error"
+    assert len(history.data["sessions"]) == 2  # not wiped
+    assert history.last_error is not None and "unrecognised response shape" in history.last_error
+    assert history.last_fetch == before_fetch  # not counted as an answered read
+    assert history._backoff_until is not None
+    assert timedelta(minutes=50) <= history._backoff_until - dt_util.utcnow() <= timedelta(hours=1)
+
+
+async def test_empty_known_list_is_no_data_and_clears_sessions(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """A genuinely empty known list is no_data."""
+    entry = await _setup_with_sessions(hass, aioclient_mock)
+    mock_fleet(aioclient_mock, "asleep", history=[])
+    await tick(hass, freezer, 25)
+    history = entry.runtime_data.vehicles[0].history
+    assert history.status == "no_data"
+    assert history.last_error is None
+
+
+async def test_mixed_list_counts_skipped_sessions_and_warns(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog
+) -> None:
+    """Some sessions unreadable: they are counted, exposed and logged; status stays ok."""
+    caplog.set_level(logging.WARNING, logger="custom_components.vehicle_fleet")
+    mock_fleet(
+        aioclient_mock,
+        "asleep",
+        history=[record(5), {"weirdStart": "x"}, record(6), "garbage"],
+    )
+    await setup_entry(hass, make_entry())
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["status"] == "ok"
+    assert updated.attributes["sessions_skipped"] == 2
+    assert "2 of 4 sessions" in updated.attributes["last_error"]
+    assert hass.states.get(LAST).attributes["session_count"] == 2
+    assert any("2 of 4 sessions" in r.getMessage() for r in caplog.records)
+
+
+async def test_nothing_skipped_reports_zero(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
+    await setup_entry(hass, make_entry())
+    assert hass.states.get(UPDATED).attributes["sessions_skipped"] == 0
+
+
+def test_sanitiser_is_case_insensitive_and_redacts_more_tokens_and_hosts() -> None:
+    lower_vin = "5yj000000example1"
+    assert len(lower_vin) == 17
+    out = sanitise_reason(f"vin {lower_vin} and 5YJ000000EXAMPLE1")
+    assert lower_vin not in out and "5YJ000000EXAMPLE1" not in out
+    out = sanitise_reason(
+        "access_token=abc123 refresh_token: rrr \"id_token\":\"iii\" token=zzz"
+    )
+    for secret in ("abc123", "rrr", "iii", "zzz"):
+        assert secret not in out, out
+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF123"
+    assert jwt not in sanitise_reason(f"got {jwt} back")
+    out = sanitise_reason("GET fleet-api.prd.na.example.com/api/1/dx/charging/history?vin=x failed")
+    assert "example.com" not in out and "<url>" in out
+    # Ordinary text is left alone.
+    assert sanitise_reason("HTTP 500 internal error") == "HTTP 500 internal error"
+
+
+async def test_unrecognised_shape_warning_is_sanitised(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog
+) -> None:
+    """Key names in the shape description go through the sanitiser before logging."""
+    caplog.set_level(logging.WARNING, logger="custom_components.vehicle_fleet")
+    body = {"response": {"5YJ000000EXAMPLE1": {"a": 1}, "other": {"b": 2}}}
+
+    async def odd(_method, _url, _data):
+        return AiohttpClientMockResponse("get", URL(HISTORY_URL), json=body)
+
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=odd)
+    await setup_entry(hass, make_entry())
+    msgs = [r.getMessage() for r in caplog.records if "unrecognised shape" in r.getMessage()]
+    assert msgs
+    assert all("5YJ000000EXAMPLE1" not in m for m in msgs)
+    assert "<vin>" in msgs[0]
+
+
+async def test_restored_last_error_is_sanitised_again(hass: HomeAssistant) -> None:
+    """A stored reason with a VIN or token is cleaned when it is loaded (no read involved)."""
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    key = f"{DOMAIN}.{entry.entry_id}.history.{VIN[-6:]}"
+    hass_storage_data = {
+        "version": 1,
+        "key": key,
+        "data": {
+            "last_error": "failed for 5YJ000000EXAMPLE1 access_token=abc123",
+            "last_error_at": dt_util.utcnow().isoformat(),
+            "status": "error",
+        },
+    }
+    from homeassistant.helpers.storage import Store
+
+    await Store(hass, 1, key).async_save(hass_storage_data["data"])
+    coordinator = ChargingHistoryCoordinator(
+        hass, entry, None, VIN, _StubVehicle(), location=True
+    )
+    await coordinator.async_restore()
+    assert coordinator.last_error is not None
+    assert "5YJ000000EXAMPLE1" not in coordinator.last_error
+    assert "abc123" not in coordinator.last_error
+
+
+class _StubVehicle:
+    data: dict = {}
+
+
+async def test_401_reason_is_saved_before_raising(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, hass_storage: dict
+) -> None:
+    """A 401 on the history read saves the reason so it survives a restart."""
+    mock_fleet(aioclient_mock, "asleep", history_status=401)
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    key = f"{DOMAIN}.{entry.entry_id}.history.{VIN[-6:]}"
+    saved = hass_storage.get(key, {}).get("data", {})
+    assert saved.get("last_error") is not None and "401" in saved["last_error"]

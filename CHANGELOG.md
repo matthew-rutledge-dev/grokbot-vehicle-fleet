@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.7
+
+Home Assistant follow-ups to the 0.9.6 charging-history diagnostics. No new entities, no MCP tool changes, no command tools, no wakes.
+
+Home Assistant:
+- **Unrecognised answers are errors.** A dict with no list of sessions under a known key (a list under an unknown key, `{"response": null}`, a 200 error body) was treated as an empty history: `no_data`, the saved sessions wiped, `last_error` cleared and the next read a day away. It is now `error` with the reason `unrecognised response shape`, the previous sessions and any earlier `last_error` are kept (or the reason is set), and it is retried in an hour. A genuinely empty known list (`{"response": {"data": []}}`) is still `no_data`.
+- **Skipped sessions are counted.** A mixed list dropped sessions with no readable start time and still reported `ok`. The number dropped is now the `sessions_skipped` attribute of `sensor.<car>_charging_history_updated`, a warning is logged with a sanitised reason, and `last_error` says how many of how many were skipped.
+- **Sanitiser.** The VIN pattern is case-insensitive; `access_token=`, `refresh_token=`, `id_token=` and similar key/value pairs and JWT-like strings are redacted; scheme-less `host.tld/path` URLs are redacted; the unrecognised-shape warning goes through the sanitiser; a restored `last_error` is sanitised again.
+- **401.** The reason of a 401 on the history read is saved before the auth failure is raised, so it survives a restart.
+
 ## 0.9.6
 
 Home Assistant follow-ups to the 0.9.5 charging history and `Retry-After` fixes. No new entities, no MCP tool changes, no command tools, no wakes.

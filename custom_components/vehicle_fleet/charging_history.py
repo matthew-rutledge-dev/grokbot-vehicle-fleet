@@ -113,9 +113,8 @@ def extract_history_records(body: Any) -> tuple[list[Any] | None, str]:
         if len(nested) == 1 and not any(isinstance(v, list) for v in node.values()):
             node = nested[0]
             continue
-        # An empty answer: an object with no list and no nested object.
-        if not nested:
-            return [], "dict(no list)"
+        # An object with no list under a known key (a list under an unknown key, a
+        # null "response", a 200 error body). Not "no sessions": unrecognised.
         return None, _shape(body)
     return None, _shape(body)
 
@@ -134,9 +133,21 @@ def _shape(node: Any, depth: int = 0) -> str:
     return type(node).__name__
 
 
-_VIN_RE = re.compile(r"(?<![A-Z0-9])[A-HJ-NPR-Z0-9]{17}(?![A-Z0-9])")
-_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+# Case-insensitive: a lower-case VIN is still a VIN.
+_VIN_RE = re.compile(r"(?<![A-Z0-9])[A-HJ-NPR-Z0-9]{17}(?![A-Z0-9])", re.IGNORECASE)
+# With a scheme, or scheme-less "host.tld/path" (a bare host with no path is kept).
+_URL_RE = re.compile(
+    r"(?:https?://|(?<![\w.@-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?/)[^\s\"']*",
+    re.IGNORECASE,
+)
 _TOKEN_RE = re.compile(r"(bearer\s+)\S+", re.IGNORECASE)
+# token=..., "access_token": "...", refresh_token: ... and similar key/value pairs.
+_TOKEN_KV_RE = re.compile(
+    r"((?:access|refresh|id|api)?[_-]?token\"?\s*[=:]\s*\"?)[^\s\"',;&}]+",
+    re.IGNORECASE,
+)
+# A JWT: three base64url parts, the first starting with eyJ.
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}")
 MAX_REASON = 160
 
 
@@ -145,6 +156,8 @@ def sanitise_reason(text: Any) -> str:
     out = str(text)
     out = _URL_RE.sub("<url>", out)
     out = _TOKEN_RE.sub(r"\1<redacted>", out)
+    out = _TOKEN_KV_RE.sub(r"\1<redacted>", out)
+    out = _JWT_RE.sub("<redacted>", out)
     out = _VIN_RE.sub("<vin>", out)
     out = " ".join(out.split())
     return out[:MAX_REASON]
@@ -286,6 +299,8 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Why the last failed read failed (sanitised), and when.
         self.last_error: str | None = None
         self.last_error_at: datetime | None = None
+        # Sessions in the last answered read that had no readable start time.
+        self.sessions_skipped = 0
         self._sessions: list[dict[str, Any]] = []
         self._logged_off = False
         self._prev_charging_state: Any = None
@@ -339,9 +354,13 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         status = stored.get("status")
         if isinstance(status, str) and status not in DISABLING_STATUSES:
             self.status = status
+        skipped = stored.get("sessions_skipped")
+        if isinstance(skipped, int) and not isinstance(skipped, bool) and skipped >= 0:
+            self.sessions_skipped = skipped
         reason = stored.get("last_error")
         if isinstance(reason, str):
-            self.last_error = reason[:MAX_REASON]
+            # Saved by an older version, or edited: sanitise again before showing it.
+            self.last_error = sanitise_reason(reason)
             self.last_error_at = when("last_error_at")
         self.data = self._data()
 
@@ -356,6 +375,7 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "status": self.status,
                 "last_error": self.last_error,
                 "last_error_at": self.last_error_at.isoformat() if self.last_error_at else None,
+                "sessions_skipped": self.sessions_skipped,
             }
         )
 
@@ -397,6 +417,9 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             body = await self.client.charging_history(self.vin, HISTORY_MAX_SESSIONS)
         except FleetAuthError as err:
             self._record_failure(err, now, STATUS_ERROR)
+            # Saved before the raise: the coordinator does not reach the save at the
+            # end of this method when it raises, and the reason must survive a restart.
+            await self._async_save()
             raise ConfigEntryAuthFailed("token rejected") from err
         except FleetRateLimited as err:
             self._backoff_until = now + clamp_wait(err.retry_after)
@@ -416,11 +439,14 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 LOGGER.warning(
                     "Charging history: Tesla answered with an unrecognised shape (%s); "
                     "retrying in an hour",
-                    shape,
+                    sanitise_reason(shape),
                 )
             else:
                 self.calls += 1
                 shaped = shape_sessions(records, location=self.location)
+                skipped = len(records) - sum(
+                    1 for r in records if shape_session(r, location=self.location) is not None
+                )
                 if records and not shaped:
                     # Sessions came back but none had a start time we could read. Not "no
                     # data": keep the sessions we had, say so, and try again in an hour.
@@ -436,9 +462,18 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 else:
                     self._sessions = shaped
+                    self.sessions_skipped = skipped
                     self.status = STATUS_OK if shaped else STATUS_NO_DATA
                     self.last_error = None
                     self.last_error_at = None
+                    if skipped:
+                        # Some sessions had no readable start time and were left out.
+                        self._set_error(
+                            f"{skipped} of {len(records)} sessions had no readable start time "
+                            "and were skipped",
+                            now,
+                        )
+                        LOGGER.warning("Charging history: %s", self.last_error)
                     self._finish_read(now, unplug_seq)
         await self._async_save()
         return self._data()
