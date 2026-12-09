@@ -11,8 +11,10 @@ import ipaddress
 import re
 import ssl
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import aiohttp
 
@@ -22,6 +24,8 @@ from .const import (
     HTTP_TIMEOUT,
     LOGGER,
     REGION_BASE_URLS,
+    RETRY_AFTER_MAX_S,
+    RETRY_AFTER_MIN_S,
 )
 from .usage import (
     CATEGORY_COMMAND,
@@ -33,6 +37,29 @@ from .usage import (
 # Called with (category, HTTP status) for every response, or (category, None)
 # when the request got no response. See usage.py.
 UsageRecorder = Callable[[str, int | None], None]
+
+
+def parse_retry_after(value: str | None, now: datetime | None = None) -> int | None:
+    """Seconds from a Retry-After header, or None when it is missing or unusable.
+
+    The header is either whole seconds ("120") or an HTTP-date. A date becomes the
+    number of seconds from now, clamped to 1 minute .. 24 hours (a date in the past
+    or a clock that is off cannot cause a hot loop or a days-long silence). Plain
+    seconds are returned as sent; callers apply their own limits.
+    """
+    if not value:
+        return None
+    value = value.strip()
+    if value.isascii() and value.isdigit():
+        return int(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    seconds = (when - (now or datetime.now(UTC))).total_seconds()
+    return int(min(max(seconds, RETRY_AFTER_MIN_S), RETRY_AFTER_MAX_S))
 
 
 class FleetError(Exception):
@@ -186,8 +213,7 @@ class FleetClient:
         if status == 408:
             raise FleetVehicleOffline("vehicle_offline", "vehicle is offline or asleep", status)
         if status == 429:
-            after = int(retry_after) if retry_after and retry_after.isdigit() else None
-            raise FleetRateLimited("rate limited", after)
+            raise FleetRateLimited("rate limited", parse_retry_after(retry_after))
         if status >= 400:
             msg = ""
             if isinstance(body, dict):
@@ -265,6 +291,34 @@ class FleetClient:
             CATEGORY_DATA,
         )
         return res if isinstance(res, dict) else {}
+
+    async def charging_history(self, vin: str, page_size: int) -> list[Any]:
+        """GET dx/charging/history for one VIN, newest first (billed as data).
+
+        Account-level cloud read: no car is contacted and nothing wakes. Needs the
+        ``vehicle_charging_cmds`` scope. 403 = scope missing, 404 = no history,
+        412 = not supported (all arrive as ``FleetError`` with that status).
+        """
+        q = urlencode(
+            {
+                "vin": vin,
+                "pageNo": 1,
+                "pageSize": page_size,
+                "sortBy": "chargeStartDateTime",
+                "sortOrder": "DESC",
+            }
+        )
+        res = await self._request(
+            "GET", f"{self.base_url}/api/1/dx/charging/history?{q}", CATEGORY_DATA
+        )
+        if isinstance(res, list):
+            return res
+        if isinstance(res, dict):
+            for key in ("data", "records", "charging_history", "items"):
+                inner = res.get(key)
+                if isinstance(inner, list):
+                    return inner
+        return []
 
     # Writes (user-pressed entities only) ------------------------------------
 

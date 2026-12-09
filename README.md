@@ -316,6 +316,47 @@ When an alert needs an action, the agent comes back through this plugin's confir
 
 Setup, cost estimate and entity list: [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md). Migration: [docs/HA-MIGRATION.md](docs/HA-MIGRATION.md). Example dashboard: [docs/examples/dashboard.yaml](docs/examples/dashboard.yaml).
 
+### Charging history card
+
+With the **Read charging history** option on (the default), Tesla's own charging history is read once a day and once after the car unplugs (never per card view, never waking the car) into `sensor.<car>_last_charge_session`. The sensor's `sessions` attribute holds up to 20 recent sessions for a chart. This example uses the HACS card `apexcharts-card` for the chart and a core tile whose tap opens the sensor's details pop-up (all attributes, including the session list); replace `example_car` with your car's device name:
+
+```yaml
+type: vertical-stack
+cards:
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Recent charge sessions (kWh)
+    graph_span: 30d
+    series:
+      - entity: sensor.example_car_last_charge_session
+        name: Energy
+        type: column
+        data_generator: |
+          return entity.attributes.sessions
+            .slice()
+            .reverse()
+            .map((s) => [new Date(s.started).getTime(), s.energy_kwh]);
+  - type: tile
+    entity: sensor.example_car_last_charge_session
+    name: Last charge session
+    vertical: false
+    tap_action:
+      action: more-info
+```
+
+No custom card? This core-only Markdown card lists the same sessions:
+
+```yaml
+type: markdown
+title: Recent charge sessions
+content: >-
+  {% for s in (state_attr('sensor.example_car_last_charge_session', 'sessions') or [])[:8] %}
+  {{ as_timestamp(s.started) | timestamp_custom('%b %d') }}: {{ s.energy_kwh }} kWh{% if s.cost is not none %}, {{ s.cost }} {{ s.currency }}{% endif %}
+
+  {% endfor %}
+```
+
 ## Roadmap
 
 - Home Assistant integration: energy-site entities, navigation, more command entities, and a Marketplace release. See `BACKLOG.md`.

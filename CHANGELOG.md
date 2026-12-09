@@ -10,8 +10,20 @@ MCP server: five new opt-in command tools for Tesla's Parental Controls (tool co
 - **PIN.** New `TESLA_FLEET_PARENTAL_PIN` (4 digits), read at send time for activate and deactivate only. Never a tool argument, never logged or shown (previews show a placeholder), scrubbed from every command result and error and from stderr.
 - Docs: README, the commands, in-car and boundary skills and the in-car guide note the proxy requirement. The README tool-count line is corrected to the current numbers.
 
-Packaging only. No integration or MCP server code changes.
+## 0.9.4
 
+Home Assistant: a charging-history sensor for a chart card, and a `Retry-After` fix. No MCP tool changes (tool counts unchanged: 32 read-only, 73 with commands on, 77 with both opt-ins), no command tools, no wakes.
+
+Home Assistant:
+- **Charging history** (new option "Read charging history", on by default). Tesla's own public and Supercharger sessions for each car (`GET dx/charging/history`, the same endpoint as the MCP `get_charging_history`; an account-level cloud read that never contacts or wakes the car; needs the `vehicle_charging_cmds` scope, already in the sign-in scopes). It is read once a day and once about 10 minutes after the car unplugs (charge state goes to Disconnected, or the Wall Connector reports the car left), never per query or dashboard view, and never twice within 15 minutes. The time of the last read, any back-off and the sessions are saved, so a restart does not read again. Typical cost: 1 to 3 billed data requests a day per car.
+- New `sensor.<car>_last_charge_session` (kWh of the newest session; attributes `started`, `ended`, `cost`, `currency`, `location`, `location_type`, `session_id`, `session_count`, `status`, `fetched_at`, `vin`, `vin_last6` and `sessions`). `sessions` is the 20 most recent, newest first, and is excluded from the recorder. New diagnostic `sensor.<car>_charging_history_updated` (when Tesla last answered; `status`, `unplug_read_pending`, `reads_since_start`). The site name is left out when Read location is off.
+- Answers: 403 turns the feature off until reload (warning logged once, entities unavailable), 412 does the same, 429 backs off for `Retry-After` (1 minute to 24 hours, one hour when absent, saved across restarts), 404 means no data (next read in a day), other errors wait an hour.
+- README: an example chart card (apexcharts-card plus a tile whose tap opens the details pop-up) and a core-only Markdown fallback.
+- **`Retry-After` as an HTTP-date.** The Fleet client only parsed all-digit values, so a date fell back to the one-hour default. A date is now parsed and turned into seconds from now, clamped to 1 minute .. 24 hours (a date in the past gives 1 minute). Non-ASCII digit strings no longer crash the parser; an unusable value is treated as missing.
+- `manifest.json` lists the `vehicles_transport` category (clears the HACS "no categories" warning).
+- `docs/HOME-ASSISTANT.md`: removed the outdated "first version, not yet released or field-tested" status line.
+
+Packaging (no code changes):
 - **Brand icon.** Added `custom_components/vehicle_fleet/brand/icon.png` (256 x 256) and `brand/icon@2x.png` (512 x 512), rendered from the project's own `assets/logo.svg` (a generic car with signal arcs). Home Assistant 2026.3 and newer shows these local brand images. No Tesla logo or trademark artwork is used.
 - **Validation.** New `.github/workflows/validate.yml` runs the HACS action (category `integration`, no ignored checks) and hassfest on every push, pull request, a weekly schedule and manual runs. The existing `ci.yml` is unchanged.
 - **Docs.** "Open your Home Assistant instance" HACS badge added to the README and `docs/HOME-ASSISTANT.md`. `docs/HOME-ASSISTANT.md` now opens with a disclaimer that the integration is unofficial and not affiliated with Tesla.
@@ -336,7 +348,7 @@ Command tools. Still read-only by default; every command stays hidden and refuse
 - `climate_warm_up` preset: climate on plus setpoints, and seat / steering wheel heat and max defrost when the cached outside temperature is cold. Defaults are configurable with `TESLA_FLEET_DEFAULT_CLIMATE_TEMP_C`, `TESLA_FLEET_DEFAULT_SEAT_HEAT_LEVEL`, `TESLA_FLEET_DEFAULT_HEATED_SEATS`, `TESLA_FLEET_COLD_OUTSIDE_BELOW_C`, `TESLA_FLEET_DEFROST_OUTSIDE_BELOW_C` and `TESLA_FLEET_STEERING_WHEEL_HEAT_WHEN_COLD`.
 - Energy-site commands: `set_backup_reserve`, `set_operation_mode`, `set_storm_mode`, `set_grid_import_export` (scope `energy_cmds`; sent directly to the Fleet API).
 - `TESLA_FLEET_DRY_RUN=1`: confirmed commands are validated and return the exact request without sending it (VIN masked, navigation destination not echoed). Fails closed: unrecognised values turn dry-run on with a warning.
-- Command outcome is `state_unknown` (`sent: "unknown"`, no retry) for timeouts, 408, 5xx and connection errors after the request started; pre-connect failures stay `sent: false`, with `vinLast4` like the other results. Multi-step presets report `sent: "partial"` when some steps ran.
+- Command outcome is `state_unknown` (`sent: "unknown"`, no retry) for timeouts, 408, 5xx and connection errors after the request started; pre-connect failures stay `sent: false`. Multi-step presets report `sent: "partial"` when some steps ran.
 - Clearer command errors: `proxy_unreachable` and `proxy_tls_error` (not sent), and `missing_scope` names the scope and the auth-helper flag to add.
 - Auth helper: opt-in `--commands` / `TESLA_AUTH_COMMANDS` (vehicle_cmds, vehicle_charging_cmds) and `--energy-commands` / `TESLA_AUTH_ENERGY_COMMANDS` (energy_cmds); unknown flags are rejected. Default scopes unchanged.
 - `describe_boundary` shows the dry-run mode and climate defaults.

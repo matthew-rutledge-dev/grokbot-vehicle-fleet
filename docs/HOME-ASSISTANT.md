@@ -1,8 +1,8 @@
-# Home Assistant integration: `vehicle_fleet` (0.9.3)
+# Home Assistant integration: `vehicle_fleet` (0.9.4)
 
 A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Display name: **Vehicle Fleet**. Works with Tesla vehicles through the official Fleet API, using your own developer application. It is a separate Python package and shares no runtime code with the Node MCP server in `mcp/vehicle-fleet/`; the two share only the version number.
 
-Status: first version, not yet released or field-tested. Read-only by default.
+Read-only by default.
 
 > **Disclaimer:** Vehicle Fleet is an unofficial community integration. It is not made, approved, sponsored or endorsed by Tesla, Inc., and it is not affiliated with Tesla in any way. "Tesla" is a trademark of Tesla, Inc. and is used here only to say which vehicles the integration works with.
 
@@ -40,6 +40,7 @@ Each poll, per vehicle:
 2. Only if the state is `online`: one `vehicle_data` read (charge, climate, drive, vehicle state and config, plus `location_data` when location is on).
 3. If the car is `asleep` or `offline`: no `vehicle_data` call, ever. All sensors keep their last values (also saved across Home Assistant restarts), and `sensor.<car>_data_age` shows when they were last read live.
 4. While the car is away, and the **One cached read per sleep** option is on (the default), Tesla's last known copy is read once per sleep from `vehicle_data_cached` (see [Cached data while the car sleeps](#cached-data-while-the-car-sleeps)). That endpoint never wakes the car and never contains location, so the last location is kept.
+5. With the **Read charging history** option on (the default), Tesla's own charging history is read once a day and once after the car unplugs (see [Charging history](#charging-history)). It is an account-level cloud read: no car is contacted and nothing wakes.
 
 The integration **never wakes the car on its own** and never polls to keep it awake. The only wake is the **Wake** button, and only when commands are enabled and you press it.
 
@@ -62,6 +63,7 @@ Tesla bills Fleet API usage by category; check developer.tesla.com for current p
 - Each energy site adds one `live_status` data call per poll, about another 2,900 calls (~$6) a month at 15 minutes, whether or not a car is plugged in.
 - `charger_live_status` adds one more data call per site per poll while a Wall Connector is in use (a 2-hour charge is 8 polls, so about 8 calls), and at most 24 calls a day while everything is idle (about 720 a month, ~$1.44). Turn the option off to drop it entirely.
 - `vehicle_data_cached` adds one data call per sleep per car: the first poll after the car goes away, and nothing more until the car has been seen awake (online, read live) again. That is typically 1 to 3 a day (about 30 to 90 a month, roughly $0.06 to $0.18), and never more than one an hour even if the car keeps flipping between online and asleep. It is billed (a 404 or 412 answer still counts, any status below 500 does), so it is not free; it is just small. Turn the option off to drop it entirely; the data-as-of and cached-values entities still work, from the last live read, at no cost.
+- Charging history adds one data call per car per day, plus one after each unplug: typically 1 to 3 a day (about 30 to 90 a month, roughly $0.06 to $0.18). Never per dashboard view. Turn the option off to drop it entirely.
 - The pricing category of the state read (`GET /api/1/vehicles/{vin}`) is not confirmed (open item in `BACKLOG.md`). If it is billed as a data call, add up to another ~2,900 calls (~$6) a month at 15 minutes.
 - Commands (user actions only) and the Wake button are billed in their own categories.
 
@@ -102,6 +104,28 @@ Plain words:
 
 Note: some older cars (pre-2021 Model S/X) may not fall asleep while their data is read regularly. If yours stays online, use a longer interval.
 
+### Charging history
+
+`GET /api/1/dx/charging/history` (with the car's VIN) lists Tesla's public and Supercharger sessions for the car: start and stop time, kWh, fees and the site name. It is an account-level cloud read: no car is contacted and nothing wakes. It needs the `vehicle_charging_cmds` scope, which is already in the sign-in scopes (existing installs may need to sign in again once).
+
+When it is read (never per query, never per dashboard view, never to keep a car awake):
+
+- Once a day per car (24 hours after the last answered read; a free hourly check decides, so it can be up to an hour late).
+- Once about 10 minutes after the car unplugs (the charge state goes to Disconnected, or the Wall Connector reports the car left). Never twice within 15 minutes, however often the cable flaps.
+- Not at all after a restart if the last read was less than a day ago: the time of the last read, the back-off and the sessions are saved.
+
+Answers: `403` (token lacks the scope) turns the feature off until the integration reloads (a warning is logged once and the entities go unavailable); `412` (not supported) does the same; `429` backs off for `Retry-After` (a number of seconds or an HTTP-date, clamped to 1 minute to 24 hours; one hour when absent), saved across restarts; `404` means no data (the entities show no session and the next read is a day away); any other error waits an hour.
+
+Entities (on the car's device, only while the option is on):
+
+- `sensor.<car>_last_charge_session`: energy of the newest session in kWh. Attributes: `started`, `ended` (UTC), `cost` and `currency` (the sum of the session's fees in the currency of the charging fee; empty when Tesla sent no fees), `location` (the site name; empty when Read location is off), `location_type`, `session_id`, `session_count`, `status`, `fetched_at`, `vin` (full VIN, attribute only), `vin_last6`, and `sessions`.
+- `sessions` is a list of up to 20 recent sessions, newest first, each with `session_id`, `started`, `ended`, `energy_kwh`, `cost`, `currency`, `location` and `location_type`. It is excluded from the recorder, so the database only stores the small attributes.
+- `sensor.<car>_charging_history_updated` (timestamp, diagnostic): when Tesla last answered. Attributes `status` (`ok`, `no_data`, `missing_scope`, `unsupported`, `rate_limited` or `error`), `unplug_read_pending` and `reads_since_start`.
+
+`location_type` is passed through when Tesla sends a site-type field, otherwise it reads `public`: this endpoint only lists public and Supercharger sessions, so your own Wall Connector sessions are not in it (use the Wall Connector entities for those). Tesla does not document the field names; they are matched on the first real answer (see `BACKLOG.md`).
+
+An example chart card with a tap that opens the details pop-up is in the [README](../README.md#charging-history-card).
+
 ## API usage report (local estimate)
 
 A **Fleet API usage** service device (one per account, not per car, because the calls and the Tesla bill are account-wide) counts the calls this integration makes, so you can chart them per day and per month and see an estimated cost.
@@ -137,6 +161,7 @@ Entities (device **Fleet API usage**, entity ids such as `sensor.fleet_api_usage
 | Command proxy CA certificate path | empty | Optional CA file for a proxy with a private certificate. |
 | One cached read per sleep | on | One read of Tesla's cached copy of the car data (`vehicle_data_cached`) per sleep, on the first poll after the car goes away (typically 1 to 3 billed requests a day per car). Off: the data-as-of entities still work from the last live data, at no cost. Never wakes the car, never touches location. See [Cached data while the car sleeps](#cached-data-while-the-car-sleeps). |
 | Read Wall Connector live status | on | Reads `charger_live_status` for each energy site that has a Wall Connector: every poll while one is in use, at most hourly while all are idle. Billed as data. |
+| Read charging history | on | Reads Tesla's charging history (`dx/charging/history`) once a day and once after the car unplugs, for the last-session sensor and a chart card. Billed as data: about 1 to 3 requests a day per car. Off: no reads and no history entities. |
 
 ## Entities
 
@@ -146,6 +171,7 @@ Device name = the car's display name (the full VIN is not shown on the device pa
 
 - Sensors: battery level, battery range, charging (state), charge limit, charger power, charge energy added, charge rate, time to full charge, speed, distance and time to arrival (unavailable when there is no route), inside and outside temperature, odometer, four tire pressures, vehicle state (online/asleep/offline), data age, data as of (0.9.2: when the shown values were measured; attributes say whether they are cached).
 - Binary sensors: status (connectivity), showing cached values (0.9.2), service mode (0.9.3; `service_mode_plus` attribute when the car reports it; filled from live data and the one cached read per sleep, never wakes the car), charge cable, Sentry mode, dashcam, user present, four doors, charge port door, frunk, trunk, four windows.
+- Charging history (0.9.4, option on by default): `sensor.<car>_last_charge_session` (kWh, with the session summary and a bounded `sessions` list as attributes) and `sensor.<car>_charging_history_updated` (diagnostic). See [Charging history](#charging-history).
 - Update: software version (read-only; no install action).
 - API usage report on its own **Fleet API usage** device: calls and estimated cost per day and month (see above).
 - Device tracker: location (unless turned off). It carries `heading`, `speed` (mph) and `gps_as_of` (time of the GPS fix) as attributes when Tesla sends them. Distance and time to arrival still work when location is off; they come from `drive_state`, not coordinates.

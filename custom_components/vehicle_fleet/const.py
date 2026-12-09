@@ -52,6 +52,7 @@ CONF_LOCATION: Final = "location"
 CONF_SCAN_INTERVAL_MIN: Final = "scan_interval_minutes"
 CONF_CACHED_DATA: Final = "cached_data"
 CONF_CHARGER_LIVE_STATUS: Final = "charger_live_status"
+CONF_CHARGING_HISTORY: Final = "charging_history"
 
 DEFAULT_SCAN_INTERVAL_MIN: Final = 15
 MIN_SCAN_INTERVAL_MIN: Final = 5
@@ -70,6 +71,25 @@ CACHED_MIN_GAP: Final = timedelta(hours=1)
 CHARGER_IDLE_INTERVAL: Final = timedelta(hours=1)
 # A 429 with Retry-After is honoured up to this long (seconds), saved across restarts.
 CHARGER_MAX_BACKOFF_S: Final = 24 * 3600
+
+# A Retry-After given as an HTTP-date is clamped to this range (seconds). The same
+# limits apply to every back-off that honours Retry-After.
+RETRY_AFTER_MIN_S: Final = 60
+RETRY_AFTER_MAX_S: Final = 24 * 3600
+
+# Charging history (dx/charging/history): one read per day per car, plus one read
+# a little after the car unplugs. Never per query, never per dashboard view.
+HISTORY_REFRESH_INTERVAL: Final = timedelta(hours=24)
+# Delay after an unplug, so Tesla has closed the session before it is read.
+HISTORY_UNPLUG_DELAY: Final = timedelta(minutes=10)
+# Never two history reads closer than this, however often the cable flaps.
+HISTORY_MIN_GAP: Final = timedelta(minutes=15)
+# How often the (free) check runs that decides whether a read is due.
+HISTORY_CHECK_INTERVAL: Final = timedelta(hours=1)
+# Back-off after a network or server error, or a 429 without Retry-After.
+HISTORY_ERROR_BACKOFF: Final = timedelta(hours=1)
+# Sessions kept and shown (newest first); keeps the stored file and the card small.
+HISTORY_MAX_SESSIONS: Final = 20
 
 STATE_ONLINE: Final = "online"
 STATE_ASLEEP: Final = "asleep"

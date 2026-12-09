@@ -29,6 +29,7 @@ VEHICLE_DATA_URL = f"{VEHICLE_URL}/vehicle_data"
 VEHICLE_DATA_CACHED_URL = f"{VEHICLE_URL}/vehicle_data_cached"
 LIST_URL = f"{BASE}/api/1/vehicles"
 PRODUCTS_URL = f"{BASE}/api/1/products"
+HISTORY_URL = f"{BASE}/api/1/dx/charging/history"
 
 
 def product(state: str = "asleep") -> dict[str, Any]:
@@ -121,11 +122,15 @@ def mock_fleet(
     data: dict[str, Any] | None = None,
     cached: dict[str, Any] | None = None,
     cached_status: int = 404,
+    history: Any = None,
+    history_status: int = 404,
+    history_headers: dict[str, str] | None = None,
 ) -> None:
     """Register list, summary and (optionally) vehicle_data and vehicle_data_cached responses.
 
     Without ``cached`` Tesla answers the cached read with ``cached_status`` (404:
-    no cached copy).
+    no cached copy). The charging history answers ``history`` (a list of records) or,
+    when it is None, ``history_status`` (404: no history).
     """
     aioclient_mock.clear_requests()
     aioclient_mock.get(LIST_URL, json={"response": [product(state)], "count": 1})
@@ -137,6 +142,12 @@ def mock_fleet(
         aioclient_mock.get(VEHICLE_DATA_CACHED_URL, json={"response": cached})
     else:
         aioclient_mock.get(VEHICLE_DATA_CACHED_URL, status=cached_status, json={"error": "no cached data"})
+    if history is not None:
+        aioclient_mock.get(HISTORY_URL, json={"response": {"data": history}})
+    else:
+        aioclient_mock.get(
+            HISTORY_URL, status=history_status, headers=history_headers, json={"error": "no history"}
+        )
 
 
 def calls_to(aioclient_mock: AiohttpClientMocker, path_suffix: str, method: str = "get") -> list:

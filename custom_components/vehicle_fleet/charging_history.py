@@ -1,0 +1,384 @@
+"""Charging history: Tesla's own public and Supercharger sessions for one car.
+
+Read-only. Calls ``GET /api/1/dx/charging/history`` (an account-level cloud read:
+no car is contacted and nothing wakes), at most once a day per car, plus once a
+little after the car unplugs. A dashboard view, a state read or a card refresh never
+calls it. The time of the last read is saved, so a restart does not read again.
+
+Answers: 403 (missing ``vehicle_charging_cmds`` scope) turns the feature off until
+the entry reloads; 412 (not supported) does the same; 429 backs off (``Retry-After``
+clamped to 1 minute .. 24 hours, saved across restarts); 404 means no data and the
+next read is a day away; any other error waits an hour.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
+
+from .api import FleetAuthError, FleetClient, FleetError, FleetRateLimited
+from .const import (
+    DOMAIN,
+    EVENT_WALL_CONNECTOR_SESSION,
+    HISTORY_CHECK_INTERVAL,
+    HISTORY_ERROR_BACKOFF,
+    HISTORY_MAX_SESSIONS,
+    HISTORY_MIN_GAP,
+    HISTORY_REFRESH_INTERVAL,
+    HISTORY_UNPLUG_DELAY,
+    LOGGER,
+    RETRY_AFTER_MAX_S,
+    RETRY_AFTER_MIN_S,
+    STORAGE_VERSION,
+)
+
+STATUS_OK = "ok"
+STATUS_NO_DATA = "no_data"
+STATUS_MISSING_SCOPE = "missing_scope"
+STATUS_UNSUPPORTED = "unsupported"
+STATUS_RATE_LIMITED = "rate_limited"
+STATUS_ERROR = "error"
+# Statuses that turn the feature off until the entry reloads (reauth reloads it).
+DISABLING_STATUSES = frozenset({STATUS_MISSING_SCOPE, STATUS_UNSUPPORTED})
+
+DEFAULT_LOCATION_TYPE = "public"
+# Fields Tesla may use for the kind of site; passed through when present.
+_LOCATION_TYPE_KEYS = ("locationType", "siteType", "chargerType")
+MAX_TEXT = 120
+
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
+def _utc_iso(value: Any) -> str | None:
+    """An API time (ISO 8601 with offset) as a UTC ISO string, or None."""
+    if not isinstance(value, str):
+        return None
+    parsed = dt_util.parse_datetime(value.strip())
+    if parsed is None:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt_util.UTC)
+    return dt_util.as_utc(parsed).isoformat()
+
+
+def _text(value: Any) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()[:MAX_TEXT]
+    return None
+
+
+def shape_session(raw: Any, *, location: bool) -> dict[str, Any] | None:
+    """One history record as a small summary, or None when it has no start time.
+
+    Energy is the CHARGING fee's kWh usage; cost is the sum of every fee in the
+    currency of the CHARGING fee (else the first fee's currency). The site name is
+    left out when the location option is off. Nothing else is kept: no VIN, no
+    invoice ids, no coordinates.
+    """
+    if not isinstance(raw, dict):
+        return None
+    started = _utc_iso(raw.get("chargeStartDateTime"))
+    if started is None:
+        return None
+    fees = [f for f in raw.get("fees") or [] if isinstance(f, dict)]
+    charging = next((f for f in fees if f.get("feeType") == "CHARGING"), None)
+    energy = None
+    for fee in ([charging] if charging else []) + fees:
+        uom = fee.get("uom")
+        if isinstance(uom, str) and uom.lower() == "kwh":
+            energy = _num(fee.get("usageBase"))
+            if energy is not None:
+                break
+    currency = None
+    for fee in ([charging] if charging else []) + fees:
+        code = fee.get("currencyCode")
+        if isinstance(code, str) and code:
+            currency = code
+            break
+    cost = None
+    if currency is not None:
+        cost = round(
+            sum(
+                _num(f.get("totalDue")) or 0.0
+                for f in fees
+                if f.get("currencyCode") == currency
+            ),
+            2,
+        )
+    location_type = DEFAULT_LOCATION_TYPE
+    for key in _LOCATION_TYPE_KEYS:
+        found = _text(raw.get(key))
+        if found:
+            location_type = found.lower().replace(" ", "_")
+            break
+    session_id = raw.get("sessionId")
+    return {
+        "session_id": session_id if isinstance(session_id, int | str) and not isinstance(session_id, bool) else None,
+        "started": started,
+        "ended": _utc_iso(raw.get("chargeStopDateTime")),
+        "energy_kwh": round(energy, 3) if energy is not None else None,
+        "cost": cost,
+        "currency": currency,
+        "location": _text(raw.get("siteLocationName")) if location else None,
+        "location_type": location_type,
+    }
+
+
+def shape_sessions(records: list[Any], *, location: bool) -> list[dict[str, Any]]:
+    """Valid sessions, newest first, at most HISTORY_MAX_SESSIONS."""
+    sessions = [s for r in records if (s := shape_session(r, location=location))]
+    sessions.sort(key=lambda s: s["started"], reverse=True)
+    return sessions[:HISTORY_MAX_SESSIONS]
+
+
+def clamp_wait(retry_after: int | None) -> timedelta:
+    """How long to wait after a 429: Retry-After clamped to 1 minute .. 24 hours."""
+    if not retry_after:
+        return HISTORY_ERROR_BACKOFF
+    return timedelta(seconds=min(max(retry_after, RETRY_AFTER_MIN_S), RETRY_AFTER_MAX_S))
+
+
+class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """Reads one car's charging history on a daily schedule and after an unplug.
+
+    The coordinator ticks hourly, but a tick only checks the saved times; the API
+    is called only when a read is due (a day since the last one, or an unplug that
+    has not been read yet).
+    """
+
+    config_entry: ConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        client: FleetClient,
+        vin: str,
+        vehicle: DataUpdateCoordinator[dict[str, Any]],
+        *,
+        location: bool,
+    ) -> None:
+        """Initialize. ``vehicle`` is the car's own coordinator (never polled from here)."""
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=entry,
+            name=f"{DOMAIN} charging history",
+            update_interval=HISTORY_CHECK_INTERVAL,
+        )
+        self.client = client
+        self.vin = vin
+        self.location = location
+        self._vehicle = vehicle
+        self.calls = 0
+        self.status: str | None = None
+        self.last_fetch: datetime | None = None
+        self._backoff_until: datetime | None = None
+        self._unplug_due: datetime | None = None
+        self._sessions: list[dict[str, Any]] = []
+        self._logged_off = False
+        self._prev_charging_state: Any = None
+        self._cancel_timer: CALLBACK_TYPE | None = None
+        self._store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.history.{vin[-6:]}"
+        )
+        self.data = self._data()
+
+    # State ----------------------------------------------------------------
+
+    def _data(self) -> dict[str, Any]:
+        return {
+            "sessions": list(self._sessions),
+            "status": self.status,
+            "fetched_at": self.last_fetch.isoformat() if self.last_fetch else None,
+        }
+
+    @property
+    def disabled(self) -> bool:
+        """True after a 403 or 412: no more reads until the entry reloads."""
+        return self.status in DISABLING_STATUSES
+
+    @property
+    def unplug_pending(self) -> bool:
+        """True while an unplug is waiting to be read."""
+        return self._unplug_due is not None
+
+    async def async_restore(self) -> None:
+        """Load the last read (time, back-off, sessions) with no API call."""
+        stored = await self._store.async_load()
+        if not isinstance(stored, dict):
+            return
+
+        def when(key: str) -> datetime | None:
+            raw = stored.get(key)
+            return dt_util.parse_datetime(raw) if isinstance(raw, str) else None
+
+        self.last_fetch = when("last_fetch")
+        until = when("retry_after")
+        if until is not None and until > dt_util.utcnow():
+            # A restart must not skip a back-off that is still running.
+            self._backoff_until = until
+        self._unplug_due = when("unplug_due")
+        sessions = stored.get("sessions")
+        if isinstance(sessions, list):
+            self._sessions = [s for s in sessions if isinstance(s, dict)][:HISTORY_MAX_SESSIONS]
+            if not self.location:
+                self._sessions = [{**s, "location": None} for s in self._sessions]
+        status = stored.get("status")
+        if isinstance(status, str) and status not in DISABLING_STATUSES:
+            self.status = status
+        self.data = self._data()
+
+    async def _async_save(self) -> None:
+        await self._store.async_save(
+            {
+                "last_fetch": self.last_fetch.isoformat() if self.last_fetch else None,
+                "retry_after": self._backoff_until.isoformat() if self._backoff_until else None,
+                "unplug_due": self._unplug_due.isoformat() if self._unplug_due else None,
+                "sessions": self._sessions,
+                "status": self.status,
+            }
+        )
+
+    # Reads ----------------------------------------------------------------
+
+    def _due(self, now: datetime) -> bool:
+        """True when a read is due. Pure: looks only at the saved times."""
+        if self.disabled:
+            return False
+        if self._backoff_until is not None and now < self._backoff_until:
+            return False
+        if self.last_fetch is None:
+            return True
+        age = now - self.last_fetch
+        if age >= HISTORY_REFRESH_INTERVAL:
+            return True
+        return (
+            self._unplug_due is not None
+            and now >= self._unplug_due
+            and age >= HISTORY_MIN_GAP
+        )
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        now = dt_util.utcnow()
+        if not self._due(now):
+            return self._data()
+        try:
+            records = await self.client.charging_history(self.vin, HISTORY_MAX_SESSIONS)
+        except FleetAuthError as err:
+            raise ConfigEntryAuthFailed("token rejected") from err
+        except FleetRateLimited as err:
+            self._backoff_until = now + clamp_wait(err.retry_after)
+            self.status = STATUS_RATE_LIMITED
+            LOGGER.debug("Charging history was rate limited; keeping the last sessions")
+        except FleetError as err:
+            self._handle_error(err, now)
+        else:
+            self.calls += 1
+            self._sessions = shape_sessions(records, location=self.location)
+            self.status = STATUS_OK if self._sessions else STATUS_NO_DATA
+            self._finish_read(now)
+        await self._async_save()
+        return self._data()
+
+    def _finish_read(self, now: datetime) -> None:
+        """A read that got an answer: next one is a day away; the unplug is covered."""
+        self.last_fetch = now
+        self._backoff_until = None
+        self._unplug_due = None
+
+    def _handle_error(self, err: FleetError, now: datetime) -> None:
+        if err.status == 404:
+            # Tesla has no history: not an error, ask again tomorrow.
+            self._sessions = []
+            self.status = STATUS_NO_DATA
+            self._finish_read(now)
+        elif err.status in (403, 412):
+            self.status = STATUS_MISSING_SCOPE if err.status == 403 else STATUS_UNSUPPORTED
+            if not self._logged_off:
+                self._logged_off = True
+                if err.status == 403:
+                    LOGGER.warning(
+                        "Charging history was refused (HTTP 403). The token may lack the "
+                        "vehicle_charging_cmds scope; sign in again in the integration to add "
+                        "it. Charging history is off until then."
+                    )
+                else:
+                    LOGGER.info("Tesla says charging history is not supported here; not asking again")
+        else:
+            self._backoff_until = now + HISTORY_ERROR_BACKOFF
+            self.status = STATUS_ERROR
+            LOGGER.debug("Charging history could not be read: %s", err)
+
+    # Unplug ---------------------------------------------------------------
+
+    @callback
+    def async_start(self) -> Callable[[], None]:
+        """Watch for the car unplugging. Returns the function that stops watching."""
+        self._prev_charging_state = (self._vehicle.data or {}).get("charge_state_charging_state")
+        unsubs = [
+            self._vehicle.async_add_listener(self._on_vehicle_update),
+            self.hass.bus.async_listen(EVENT_WALL_CONNECTOR_SESSION, self._on_connector_event),
+        ]
+
+        @callback
+        def _stop() -> None:
+            for unsub in unsubs:
+                unsub()
+            if self._cancel_timer is not None:
+                self._cancel_timer()
+                self._cancel_timer = None
+
+        return _stop
+
+    @callback
+    def _on_vehicle_update(self) -> None:
+        state = (self._vehicle.data or {}).get("charge_state_charging_state")
+        previous, self._prev_charging_state = self._prev_charging_state, state
+        if state == "Disconnected" and previous not in (None, "Disconnected"):
+            self._schedule_unplug()
+
+    @callback
+    def _on_connector_event(self, event: Event) -> None:
+        data = event.data
+        kind = data.get("event")
+        if kind == "unplugged":
+            vin = data.get("vin")
+        elif kind == "vin_changed":
+            vin = data.get("previous_vin")
+        else:
+            return
+        if vin == self.vin:
+            self._schedule_unplug()
+
+    @callback
+    def _schedule_unplug(self) -> None:
+        """Ask for one read a little after the car unplugged (no extra reads on a flap)."""
+        if self.disabled or self._unplug_due is not None:
+            return
+        self._unplug_due = dt_util.utcnow() + HISTORY_UNPLUG_DELAY
+        self.hass.async_create_task(self._async_save())
+        if self._cancel_timer is not None:
+            self._cancel_timer()
+        self._cancel_timer = async_call_later(
+            self.hass, HISTORY_UNPLUG_DELAY, self._on_unplug_timer
+        )
+
+    async def _on_unplug_timer(self, _now: datetime) -> None:
+        self._cancel_timer = None
+        # The read only happens if _due agrees (gap and back-off rules); otherwise the
+        # hourly check picks it up later.
+        await self.async_refresh()
