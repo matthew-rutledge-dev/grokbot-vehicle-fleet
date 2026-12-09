@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+MCP server: five new opt-in command tools for Tesla's Parental Controls (tool counts: 32 read-only, 73 with commands on, 82 with all three opt-ins; two fewer each with location off). No Home Assistant change, no new API calls except when a confirmed command is sent, no wakes.
+
+- **`parental_controls_activate`, `parental_controls_deactivate`, `parental_controls_enable_setting`, `parental_controls_set_speed_limit` (mph), `parental_controls_clear_pin_admin`.** Opt-in behind the new `TESLA_FLEET_ENABLE_PARENTAL` (default off), modeled on the Valet opt-in: hidden and refused unless it is on, and hidden and refused while `TESLA_FLEET_READ_ONLY` is on whatever the flag says (read-only wins, fails closed). Otherwise the same gates as the other vehicle commands: `confirm=true` and `user_request` required, dry-run and `TESLA_FLEET_DRY_RUN` supported, explicit `vin`, online check, never wakes, signed through your configured `tesla-http-proxy`. No unsigned fallback.
+- **Needs a newer proxy.** Tesla's `tesla-http-proxy` v0.4.1 and older does not handle these commands (they are only on `vehicle-command` main). On such a proxy a confirmed call returns `code: proxy_too_old` ("needs a release newer than v0.4.1"), `sent: false`, with `vinLast4` like the other results.
+- **PIN checked before any read.** A missing or malformed `TESLA_FLEET_PARENTAL_PIN` is refused before the VIN lookup, online check and `fleet_status`, so it makes no billable calls.
+- **PIN.** New `TESLA_FLEET_PARENTAL_PIN` (4 digits), read at send time for activate and deactivate only. Never a tool argument, never logged or shown (previews show a placeholder), scrubbed from every command result and error and from stderr.
+- Docs: README, the commands, in-car and boundary skills and the in-car guide note the proxy requirement. The README tool-count line is corrected to the current numbers.
+
 ## 0.9.4
 
 Home Assistant: a charging-history sensor for a chart card, and a `Retry-After` fix. No MCP tool changes (tool counts unchanged: 32 read-only, 73 with commands on, 77 with both opt-ins), no command tools, no wakes.

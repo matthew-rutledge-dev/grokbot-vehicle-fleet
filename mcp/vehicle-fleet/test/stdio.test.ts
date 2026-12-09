@@ -187,12 +187,12 @@ test("opt-in commands over stdio: placeholders = off; both flags on (with comman
   } finally {
     await off.close();
   }
-  const on = await connect({ ...live(), TESLA_FLEET_READ_ONLY: "false", TESLA_FLEET_ENABLE_VALET: "1", TESLA_FLEET_VALET_PIN: "7391", TESLA_FLEET_ENABLE_EXPERIMENTAL_COMMANDS: "1" });
+  const on = await connect({ ...live(), TESLA_FLEET_READ_ONLY: "false", TESLA_FLEET_ENABLE_VALET: "1", TESLA_FLEET_VALET_PIN: "7391", TESLA_FLEET_ENABLE_PARENTAL: "1", TESLA_FLEET_ENABLE_EXPERIMENTAL_COMMANDS: "1" });
   try {
     const tools = (await on.listTools()).tools;
     const names = tools.map((t) => t.name).sort();
     assert.deepEqual(names, [...READ_TOOLS, ...COMMANDS, ...OPT_IN_COMMANDS, ...LOCATION_TOOLS].sort());
-    assert.equal(names.length, 77);
+    assert.equal(names.length, 82);
     assert.ok(!JSON.stringify(tools).includes("7391"));
     const before = hits.length;
     const b = text(await on.callTool({ name: "set_valet_mode", arguments: { on: true, vin: VIN } }));

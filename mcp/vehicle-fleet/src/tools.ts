@@ -18,9 +18,10 @@ import { READ_TOOLS } from "./tools/read.js";
 import { PLAY_VIDEO } from "./tools/video.js";
 import { EXPERIMENTAL_SIGNED_TOOLS } from "./tools/signed-extras.js";
 import { VALET_TOOLS } from "./tools/valet.js";
+import { PARENTAL_TOOLS } from "./tools/parental.js";
 import type { ToolDef } from "./tools/types.js";
 
-export const COMMAND_TOOLS: ToolDef[] = [...VEHICLE_COMMAND_TOOLS, ...VALET_TOOLS, ...ENERGY_COMMAND_TOOLS, PLAY_VIDEO, ...EXPERIMENTAL_SIGNED_TOOLS];
+export const COMMAND_TOOLS: ToolDef[] = [...VEHICLE_COMMAND_TOOLS, ...PARENTAL_TOOLS, ...VALET_TOOLS, ...ENERGY_COMMAND_TOOLS, PLAY_VIDEO, ...EXPERIMENTAL_SIGNED_TOOLS];
 export const ALL_TOOL_DEFS: ToolDef[] = [...READ_TOOLS, ...OWNERSHIP_TOOLS, ...CHARGING_TOOLS, ...ENERGY_TOOLS, ...COMMAND_TOOLS];
 
 export const COMMAND_TOOL_NAMES: ReadonlySet<string> = new Set(COMMAND_TOOLS.map((t) => t.tool.name));
@@ -34,12 +35,14 @@ export type ToolMode = {
   nhtsaEnabled?: boolean;
   /** Opt-in flags (default off: undefined = off). */
   valetEnabled?: boolean;
+  parentalEnabled?: boolean;
   experimentalEnabled?: boolean;
 };
 
 /** Opt-in flag is on for this tool (true for tools without an opt-in). */
 export function optInOn(def: ToolDef, mode: ToolMode): boolean {
   if (def.optIn === "valet") return mode.valetEnabled === true;
+  if (def.optIn === "parental") return mode.parentalEnabled === true;
   if (def.optIn === "experimental") return mode.experimentalEnabled === true;
   return true;
 }

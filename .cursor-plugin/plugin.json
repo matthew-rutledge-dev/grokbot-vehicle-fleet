@@ -208,6 +208,16 @@
         "title": "Valet PIN (secret)",
         "description": "Optional. The 4-digit Valet Mode PIN used by set_valet_mode on. Keep it in your secret store; it is never a tool argument and never logged or shown. Never commit."
       },
+      "TESLA_FLEET_ENABLE_PARENTAL": {
+        "type": "string",
+        "title": "Enable Parental Controls commands (opt-in)",
+        "description": "Optional, default off. 1/true/yes/on lists the five Parental Controls commands (read-only must also be off). Anything else keeps them hidden. They need a tesla-http-proxy release newer than v0.4.1."
+      },
+      "TESLA_FLEET_PARENTAL_PIN": {
+        "type": "string",
+        "title": "Parental Controls PIN (secret)",
+        "description": "Optional. The 4-digit Parental Controls PIN used by parental_controls_activate and parental_controls_deactivate. Keep it in your secret store; it is never a tool argument and never logged or shown. Never commit. These commands need a tesla-http-proxy release newer than v0.4.1."
+      },
       "TESLA_FLEET_ENABLE_EXPERIMENTAL_COMMANDS": {
         "type": "string",
         "title": "Enable experimental signed extras (opt-in)",

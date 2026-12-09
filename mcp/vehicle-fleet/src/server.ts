@@ -64,16 +64,17 @@ export function startTokenKeepFresh(ctx: ToolContext, deps: { now?: () => number
 export function createServer(ctx: ToolContext): Server {
   const mode = {
     readOnly: ctx.config.readOnly.readOnly, locationEnabled: ctx.config.locationEnabled, nhtsaEnabled: ctx.config.nhtsaEnabled,
-    valetEnabled: ctx.config.valetEnabled, experimentalEnabled: ctx.config.experimentalEnabled,
+    valetEnabled: ctx.config.valetEnabled, parentalEnabled: ctx.config.parentalEnabled, experimentalEnabled: ctx.config.experimentalEnabled,
   };
   // TESLA_FLEET_VALET_PIN is read at call time (never stored); it is short, so it also goes
   // through redactShortSecrets. A command's request can be echoed back by the proxy (400 body,
   // result:false reason), so every command result and every error body is scrubbed.
   const valetPin = () => readEnv(ENV.VALET_PIN, ctx.env);
-  const secrets = () => [ctx.config.refreshTokenSeed, ...ctx.tokens.secretValues(), valetPin()];
+  const parentalPin = () => readEnv(ENV.PARENTAL_PIN, ctx.env);
+  const secrets = () => [ctx.config.refreshTokenSeed, ...ctx.tokens.secretValues(), valetPin(), parentalPin()];
   // Only a well-formed 4-digit PIN is registered as a short secret (a malformed one is never sent).
   const scrub = (body: unknown) =>
-    redactShortSecrets(JSON.parse(redactSecrets(JSON.stringify(body), secrets())), [redactableValetPin(valetPin())]);
+    redactShortSecrets(JSON.parse(redactSecrets(JSON.stringify(body), secrets())), [redactableValetPin(valetPin()), redactableValetPin(parentalPin())]);
   const server = new Server({ name: SERVER_NAME, version: VERSION }, { capabilities: { tools: {} } });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listTools(mode) }));
@@ -85,7 +86,7 @@ export function createServer(ctx: ToolContext): Server {
     if (!def) return jsonResult({ ok: false, error: `Unknown tool: ${name}` }, true);
     if (!isVisible(def, mode)) {
       if (def.kind === "command" && !mode.readOnly && !optInOn(def, mode)) {
-        const flag = def.optIn === "valet" ? "TESLA_FLEET_ENABLE_VALET" : "TESLA_FLEET_ENABLE_EXPERIMENTAL_COMMANDS";
+        const flag = def.optIn === "valet" ? "TESLA_FLEET_ENABLE_VALET" : def.optIn === "parental" ? "TESLA_FLEET_ENABLE_PARENTAL" : "TESLA_FLEET_ENABLE_EXPERIMENTAL_COMMANDS";
         return jsonResult({
           ok: false, optInRequired: flag, sent: false,
           error: `Refused: ${name} is an opt-in command and ${flag} is not on. Nothing was sent.`,
