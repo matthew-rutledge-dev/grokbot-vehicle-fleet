@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.9
+
+Follow-ups to the 0.9.8 charging-history review. No new entities, no command tools, no wakes.
+
+Home Assistant:
+- **Error excerpt sanitised before it is cut.** The excerpt of Tesla's error body was cut to 200 characters before sanitising, so a VIN, scheme-less URL or JWT that crossed the cut escaped the patterns (a probe left a 16-character VIN prefix in `last_error`). The whole body is now redacted first and cut afterwards. The sanitiser moved to `sanitize.py` so the API client can use it.
+- **408 keeps the hourly retry.** The 24-hour deferral for a 4xx also caught 408 (offline or asleep), which is often transient. 408 now retries in an hour like a 5xx or network error.
+- **`sessions_skipped` is reset for every attempt.** It was stale after an unrecognised answer and after HTTP or network errors. It now starts at 0 for each attempt and is set only when that attempt parsed a list of sessions, so it always describes the latest attempt.
+- **Tests.** The request test now checks the URL actually sent through the mock instead of the source text.
+
+MCP:
+- **No `sortBy`/`sortOrder` on charging history.** `get_charging_history` no longer sends `sortBy=chargeStartDateTime` or `sortOrder`, matching the Home Assistant change in 0.9.8. The returned page is sorted by charge start time on our side; `sort_order` (`ASC` or `DESC`, default `DESC`) still chooses the order and is reported as `sortOrder` in the result.
+
+Note (unverified): with no sort sent, page 1 may come back oldest-first on accounts with more than 20 sessions, so the newest sessions could be on a later page. This is not checked until a live read works, so paging is unchanged.
+
 ## 0.9.8
 
 Home Assistant follow-ups to the 0.9.7 charging-history review and the live `HTTP 400` on the first charging-history read. No new entities, no MCP tool changes, no command tools, no wakes.

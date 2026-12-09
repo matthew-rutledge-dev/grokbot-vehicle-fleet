@@ -19,6 +19,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import aiohttp
 
+from .sanitize import redact
 from .const import (
     AUTO_DETECT_REGIONS,
     BASE_URL_PATTERN,
@@ -76,10 +77,14 @@ ERROR_EXCERPT_CHARS = 200
 
 
 def error_excerpt(raw: str | None, limit: int = ERROR_EXCERPT_CHARS) -> str:
-    """A short single-line excerpt of an error body (not yet sanitised)."""
+    """A short single-line excerpt of an error body, sanitised before it is cut.
+
+    The whole body is redacted first, then cut to ``limit``: cutting first could
+    split a VIN, scheme-less URL or JWT so the patterns miss the pieces.
+    """
     if not raw:
         return ""
-    text = " ".join(raw.split())
+    text = redact(raw)
     return text if len(text) <= limit else text[: limit - 1] + "\u2026"
 
 
@@ -280,8 +285,7 @@ class FleetClient:
             if not counted:
                 self._count(category, None)
             raise FleetError("network", f"request failed: {type(err).__name__}") from err
-        # Tesla's own error text, short (about 200 characters). The history reader
-        # sanitises it before logging or showing it.
+        # Tesla's own error text: sanitised, then cut to about 200 characters.
         excerpt = error_excerpt(raw) if status >= 400 else ""
         if status == 401:
             raise FleetAuthError("unauthorized", _with_excerpt("token rejected", excerpt), status)

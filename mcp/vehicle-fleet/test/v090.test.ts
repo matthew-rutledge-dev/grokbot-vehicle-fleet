@@ -169,8 +169,10 @@ test("get_charging_history: query, shaped sessions, totals, masked VIN, invoice 
   const u = new URL(seen);
   assert.equal(u.searchParams.get("pageNo"), "2");
   assert.equal(u.searchParams.get("pageSize"), "10");
-  assert.equal(u.searchParams.get("sortOrder"), "ASC");
-  assert.equal(u.searchParams.get("sortBy"), "chargeStartDateTime");
+  // sortBy/sortOrder are not sent (0.9.9); sort_order only orders the page here.
+  assert.equal(u.searchParams.get("sortOrder"), null);
+  assert.equal(u.searchParams.get("sortBy"), null);
+  assert.deepEqual([...u.searchParams.keys()].sort(), ["endTime", "pageNo", "pageSize", "startTime", "vin"]);
   assert.equal(u.searchParams.get("vin"), VIN);
   assert.equal(u.searchParams.get("startTime"), "2026-11-01T00:00:00-05:00");
   assert.equal(u.searchParams.get("endTime"), "2026-11-30T23:59:59Z");
@@ -190,7 +192,8 @@ test("get_charging_history: defaults and site names follow the location setting"
   const u = new URL(seen);
   assert.equal(u.searchParams.get("pageNo"), "1");
   assert.equal(u.searchParams.get("pageSize"), "20");
-  assert.equal(u.searchParams.get("sortOrder"), "DESC");
+  assert.equal(u.searchParams.get("sortOrder"), null);
+  assert.equal(u.searchParams.get("sortBy"), null);
   assert.equal(u.searchParams.get("vin"), null);
 });
 
@@ -362,4 +365,19 @@ test("none of the new tools can send a command or take confirm", async () => {
   const tools = (await c.listTools()).tools.filter((t) => ["get_nearby_charging_sites", "get_charging_history", "get_charging_invoice", "get_backup_time_remaining", "get_tariff_rate"].includes(t.name));
   assert.equal(tools.length, 5);
   for (const t of tools) assert.ok(!("confirm" in (t.inputSchema.properties ?? {})), t.name);
+});
+
+test("get_charging_history: the returned page is sorted by charge start here (DESC default, ASC on request)", async () => {
+  const older = { ...SESSION, sessionId: 1, chargeStartDateTime: "2026-11-01T10:00:00-05:00" };
+  const newer = { ...SESSION, sessionId: 2, chargeStartDateTime: "2026-11-05T10:00:00-05:00" };
+  const middle = { ...SESSION, sessionId: 3, chargeStartDateTime: "2026-11-03T10:00:00-05:00" };
+  const { ctx } = setup(env(), { [HISTORY]: () => ({ status: 200, body: { response: { data: [older, newer, middle] } } }) });
+  const c = await connect(ctx);
+  const ids = (b: Record<string, unknown>) => (b.list as Array<Record<string, unknown>>).map((s) => s.sessionId);
+  const desc = body(await c.callTool({ name: "get_charging_history", arguments: {} }));
+  assert.deepEqual(ids(desc), [2, 3, 1]);
+  assert.equal(desc.sortOrder, "DESC");
+  const asc = body(await c.callTool({ name: "get_charging_history", arguments: { sort_order: "ASC" } }));
+  assert.deepEqual(ids(asc), [1, 3, 2]);
+  assert.equal(asc.sortOrder, "ASC");
 });

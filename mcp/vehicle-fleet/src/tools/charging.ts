@@ -90,6 +90,29 @@ function vinArg(v: unknown): string | undefined {
   return v.trim().toUpperCase();
 }
 
+/** Sort one page of sessions by charge start time (camelCase or snake_case). Rows without a readable start go last. */
+function sortByStart(items: unknown[], order: string): unknown[] {
+  const startOf = (raw: unknown): number | undefined => {
+    if (!raw || typeof raw !== "object") return undefined;
+    const r = raw as Record<string, unknown>;
+    const v = r.chargeStartDateTime ?? r.charge_start_date_time;
+    if (typeof v !== "string") return undefined;
+    const t = Date.parse(v);
+    return Number.isNaN(t) ? undefined : t;
+  };
+  const dir = order === "ASC" ? 1 : -1;
+  return items
+    .map((item, index) => ({ item, index, t: startOf(item) }))
+    .sort((a, b) => {
+      if (a.t === undefined || b.t === undefined) {
+        if (a.t === b.t) return a.index - b.index;
+        return a.t === undefined ? 1 : -1;
+      }
+      return a.t === b.t ? a.index - b.index : (a.t - b.t) * dir;
+    })
+    .map((x) => x.item);
+}
+
 /** Shape one charging_history record: allowlisted fields, fee rows, per-session totals. */
 export function shapeSession(raw: unknown, locationOn: boolean): Record<string, unknown> {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -212,7 +235,10 @@ export const CHARGING_TOOLS: ToolDef[] = [
       if (args.sort_order !== undefined && args.sort_order !== "ASC" && args.sort_order !== "DESC") {
         throw new LocalRefusal("invalid_arguments", "sort_order must be ASC or DESC; nothing was sent.");
       }
-      const query: Record<string, string> = { pageNo: String(page), pageSize: String(pageSize), sortBy: "chargeStartDateTime", sortOrder: (args.sort_order as string | undefined) ?? "DESC" };
+      // No sortBy/sortOrder: Tesla documents no allowed sortBy values, and the Home
+      // Assistant read got HTTP 400 with them. The page is sorted here instead.
+      const sortOrder = (args.sort_order as string | undefined) ?? "DESC";
+      const query: Record<string, string> = { pageNo: String(page), pageSize: String(pageSize) };
       if (vin) query.vin = vin;
       if (start) query.startTime = start;
       if (end) query.endTime = end;
@@ -227,12 +253,13 @@ export const CHARGING_TOOLS: ToolDef[] = [
         });
       }
       const items = list(res.data, ["data", "records", "charging_history", "items"]);
-      const sessions = items.slice(0, pageSize).map((s) => shapeSession(s, ctx.config.locationEnabled));
+      const sessions = sortByStart(items, sortOrder).slice(0, pageSize).map((s) => shapeSession(s, ctx.config.locationEnabled));
       return {
         ok: true,
         servedFromMemorySec: res.ageSec,
         page,
         pageSize,
+        sortOrder,
         sessions: sessions.length,
         mayHaveMore: items.length >= pageSize,
         list: sessions,
