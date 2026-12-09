@@ -81,7 +81,7 @@ async def test_polling_counts_state_check_as_other_and_read_as_data(
 ) -> None:
     """Asleep: vehicle list + products + summary are "other", no data call. Online: one data read."""
     mock_fleet(aioclient_mock, "asleep")
-    entry = make_entry({"cached_data": False})
+    entry = make_entry({"cached_data": False, "charging_history": False})
     await setup_entry(hass, entry)
     tracker = _tracker(hass, entry)
     assert _counts(tracker.today()) == {"other": (3, 0, 0)}
@@ -244,7 +244,7 @@ async def test_token_refresh_is_counted_as_auth(
 ) -> None:
     """A real refresh (HA's OAuth2Session) is counted once as auth, and not priced."""
     mock_fleet(aioclient_mock, "asleep")
-    entry = make_entry({"cached_data": False})
+    entry = make_entry({"cached_data": False, "charging_history": False})
     entry.add_to_hass(hass)
     _expire(hass, entry)
     aioclient_mock.post(
@@ -281,7 +281,7 @@ async def test_failed_token_refresh_is_counted(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, kwargs, expected
 ) -> None:
     """Rejected / 5xx / no response from the token endpoint are counted as auth."""
-    entry = make_entry()
+    entry = make_entry({"charging_history": False})
     entry.add_to_hass(hass)
     _expire(hass, entry)
     aioclient_mock.post(TOKEN_URL, **kwargs)
@@ -330,7 +330,7 @@ async def test_sensors_reset_at_local_midnight_without_calls(
     await hass.config.async_set_time_zone("America/New_York")
     freezer.move_to("2026-04-10T23:50:00-04:00")
     mock_fleet(aioclient_mock, "online")
-    await setup_entry(hass, make_entry())
+    await setup_entry(hass, make_entry({"charging_history": False}))
     assert _state(hass, "data_calls_today").state == "1"
     assert _state(hass, "data_calls_this_month").state == "1"
     first_reset = _state(hass, "data_calls_today").attributes["last_reset"]
@@ -356,7 +356,7 @@ async def test_totals_survive_reload_and_hold_no_secrets(
 ) -> None:
     """Unload flushes to storage, a new tracker loads the same totals; only counts are stored."""
     mock_fleet(aioclient_mock, "online")
-    entry = make_entry()
+    entry = make_entry({"charging_history": False})
     await setup_entry(hass, entry)
     before_today = _counts(_tracker(hass, entry).today())
     before_month = _counts(_tracker(hass, entry).month())
@@ -482,7 +482,7 @@ async def test_entities_devices_and_state_classes(
 ) -> None:
     """One account-level service device, total sensors with last_reset, stable ids."""
     mock_fleet(aioclient_mock, "online")
-    entry = make_entry()
+    entry = make_entry({"charging_history": False})
     await setup_entry(hass, entry)
 
     assert len(USAGE_KEYS) == len(set(USAGE_KEYS)) == 14
@@ -534,7 +534,7 @@ async def test_usage_report_makes_no_extra_api_calls(
 ) -> None:
     """Midnight roll-over and saving make no HTTP request and send no POST."""
     mock_fleet(aioclient_mock, "asleep")
-    await setup_entry(hass, make_entry())
+    await setup_entry(hass, make_entry({"charging_history": False}))
     calls_before = len(aioclient_mock.mock_calls)
     freezer.tick(timedelta(days=1))
     async_fire_time_changed(hass)

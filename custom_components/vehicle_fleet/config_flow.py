@@ -41,6 +41,7 @@ from .const import (
     CONF_BASE_URL,
     CONF_CACHED_DATA,
     CONF_CHARGER_LIVE_STATUS,
+    CONF_CHARGING_HISTORY,
     CONF_COMMANDS_ENABLED,
     CONF_LOCATION,
     CONF_PROXY_CA_CERT,
@@ -63,6 +64,7 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     CONF_LOCATION: True,
     CONF_CACHED_DATA: True,
     CONF_CHARGER_LIVE_STATUS: True,
+    CONF_CHARGING_HISTORY: True,
     CONF_SCAN_INTERVAL_MIN: DEFAULT_SCAN_INTERVAL_MIN,
 }
 
@@ -232,6 +234,9 @@ class VehicleFleetOptionsFlow(OptionsFlow):
                 vol.Required(CONF_CACHED_DATA, default=current[CONF_CACHED_DATA]): BooleanSelector(),
                 vol.Required(
                     CONF_CHARGER_LIVE_STATUS, default=current[CONF_CHARGER_LIVE_STATUS]
+                ): BooleanSelector(),
+                vol.Required(
+                    CONF_CHARGING_HISTORY, default=current[CONF_CHARGING_HISTORY]
                 ): BooleanSelector(),
                 vol.Required(
                     CONF_COMMANDS_ENABLED, default=current[CONF_COMMANDS_ENABLED]

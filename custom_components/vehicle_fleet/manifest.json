@@ -1,6 +1,7 @@
 {
   "domain": "vehicle_fleet",
   "name": "Vehicle Fleet",
+  "categories": ["vehicles_transport"],
   "codeowners": ["@matthew-rutledge-dev"],
   "config_flow": true,
   "dependencies": ["application_credentials"],
@@ -9,5 +10,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/matthew-rutledge-dev/grokbot-vehicle-fleet/issues",
   "requirements": [],
-  "version": "0.9.3"
+  "version": "0.9.4"
 }

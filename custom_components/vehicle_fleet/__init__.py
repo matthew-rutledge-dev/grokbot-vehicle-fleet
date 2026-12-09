@@ -32,6 +32,7 @@ from .const import (
     CONF_BASE_URL,
     CONF_CACHED_DATA,
     CONF_CHARGER_LIVE_STATUS,
+    CONF_CHARGING_HISTORY,
     CONF_COMMANDS_ENABLED,
     CONF_LOCATION,
     CONF_PROXY_CA_CERT,
@@ -45,6 +46,7 @@ from .const import (
     REGION_BASE_URLS,
     STORAGE_VERSION,
 )
+from .charging_history import ChargingHistoryCoordinator
 from .coordinator import VehicleFleetCoordinator
 from .energy import EnergySiteCoordinator, is_missing_energy_access, site_id_from_product
 from .usage import CountingOAuth2Implementation, UsageTracker
@@ -91,6 +93,8 @@ class VehicleRuntime:
     vin: str
     coordinator: VehicleFleetCoordinator
     device: DeviceInfo
+    # Charging history (None when the option is off).
+    history: ChargingHistoryCoordinator | None = None
 
 
 @dataclass
@@ -178,6 +182,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
     # Both default on; only a real boolean False turns them off.
     cached_data = opts.get(CONF_CACHED_DATA, True) is not False
     charger_status = opts.get(CONF_CHARGER_LIVE_STATUS, True) is not False
+    charging_history = opts.get(CONF_CHARGING_HISTORY, True) is not False
 
     proxy_ssl = None
     if commands_enabled and ca_path:
@@ -247,7 +252,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
             manufacturer="Tesla",
             name=product.get("display_name") or f"Vehicle {vin[-4:]}",
         )
-        data.vehicles.append(VehicleRuntime(vin=vin, coordinator=coordinator, device=device))
+        runtime = VehicleRuntime(vin=vin, coordinator=coordinator, device=device)
+        data.vehicles.append(runtime)
+        if charging_history:
+            runtime.history = await _async_setup_history(
+                hass, entry, client, vin, coordinator, location
+            )
 
     await _async_setup_energy_sites(hass, entry, client, data, minutes, charger_status)
 
@@ -269,6 +279,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
         async_track_utc_time_change(hass, _tick, hour=0, minute=0, second=0)
     )
     return True
+
+
+async def _async_setup_history(
+    hass: HomeAssistant,
+    entry: VehicleFleetConfigEntry,
+    client: FleetClient,
+    vin: str,
+    vehicle: VehicleFleetCoordinator,
+    location: bool,
+) -> ChargingHistoryCoordinator:
+    """Start the charging-history coordinator for one car.
+
+    It reads at most once a day and once after an unplug, and a restart does not
+    read again (the time of the last read is saved). A failure never stops setup;
+    only a rejected token (401) is an auth failure for the entry.
+    """
+    history = ChargingHistoryCoordinator(hass, entry, client, vin, vehicle, location=location)
+    await history.async_restore()
+    try:
+        await history.async_config_entry_first_refresh()
+    except ConfigEntryAuthFailed:
+        raise
+    except Exception as err:  # noqa: BLE001 — history must not fail vehicle setup
+        LOGGER.warning("Charging history could not be read: %s", err)
+    entry.async_on_unload(history.async_start())
+    return history
 
 
 async def _async_setup_energy_sites(
