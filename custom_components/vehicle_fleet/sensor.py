@@ -35,7 +35,7 @@ from homeassistant.util.variance import ignore_variance
 from . import VehicleFleetConfigEntry
 from .const import DOMAIN, STATE_ONLINE, VEHICLE_STATES, WALL_CONNECTOR_STATE_OPTIONS
 from .energy import EnergySiteCoordinator, fault_text, status_text, vin_last6
-from .entity import VehicleFleetEntity, WallConnectorEntity
+from .entity import ChargingHistoryEntity, VehicleFleetEntity, WallConnectorEntity
 from .usage_sensor import USAGE_DESCRIPTIONS, UsageSensor
 
 PARALLEL_UPDATES = 0
@@ -298,6 +298,9 @@ async def async_setup_entry(
             )
         entities.append(VehicleFleetDataAgeSensor(vehicle))
         entities.append(VehicleFleetDataAsOfSensor(vehicle))
+        if vehicle.history is not None:
+            entities.append(LastChargeSessionSensor(vehicle))
+            entities.append(ChargingHistoryUpdatedSensor(vehicle))
     data = entry.runtime_data
     entities.extend(
         UsageSensor(data.usage, data.usage_device, entry.entry_id, description)
@@ -452,6 +455,81 @@ class VehicleFleetDataAsOfSensor(VehicleFleetEntity, SensorEntity):
             "is_cached": bool(self.get("is_cached")),
             "data_source": self.get("data_source"),
             "cached_data_reads_since_start": self.coordinator.cached_data_calls,
+        }
+
+
+class LastChargeSessionSensor(ChargingHistoryEntity, SensorEntity):
+    """Energy of the last public or Supercharger session, from Tesla's charging history.
+
+    The attributes carry the rest of the summary (time, cost, location type) and a
+    bounded ``sessions`` list for a chart card. ``sessions`` is kept out of the
+    recorder, so the database stays small. Nothing here ever reads the API: the
+    coordinator reads once a day and once after an unplug.
+    """
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 1
+    _unrecorded_attributes = frozenset({"sessions"})
+
+    def __init__(self, vehicle) -> None:
+        """Initialize."""
+        super().__init__(vehicle, "last_charge_session")
+
+    @property
+    def _sessions(self) -> list[dict[str, Any]]:
+        sessions = (self.coordinator.data or {}).get("sessions")
+        return sessions if isinstance(sessions, list) else []
+
+    @property
+    def native_value(self) -> float | None:
+        """kWh of the newest session, or None when there is none."""
+        return self._sessions[0].get("energy_kwh") if self._sessions else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Last session summary, the vehicle ids, and the recent sessions."""
+        last = self._sessions[0] if self._sessions else {}
+        data = self.coordinator.data or {}
+        return {
+            "started": last.get("started"),
+            "ended": last.get("ended"),
+            "cost": last.get("cost"),
+            "currency": last.get("currency"),
+            "location": last.get("location"),
+            "location_type": last.get("location_type"),
+            "session_id": last.get("session_id"),
+            "session_count": len(self._sessions),
+            "status": data.get("status"),
+            "fetched_at": data.get("fetched_at"),
+            "vin": self.vehicle.vin,
+            "vin_last6": vin_last6(self.vehicle.vin),
+            "sessions": self._sessions,
+        }
+
+
+class ChargingHistoryUpdatedSensor(ChargingHistoryEntity, SensorEntity):
+    """When charging history was last read from Tesla (not when the card was viewed)."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, vehicle) -> None:
+        """Initialize."""
+        super().__init__(vehicle, "charging_history_updated")
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Time of the last answered read, saved across restarts."""
+        return self.coordinator.last_fetch
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Last outcome, and the reads made since HA started."""
+        return {
+            "status": self.coordinator.status,
+            "unplug_read_pending": self.coordinator.unplug_pending,
+            "reads_since_start": self.coordinator.calls,
         }
 
 

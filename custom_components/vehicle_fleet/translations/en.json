@@ -55,7 +55,8 @@
           "proxy_url": "Command proxy URL",
           "proxy_ca_cert": "Command proxy CA certificate path",
           "cached_data": "One cached read per sleep",
-          "charger_live_status": "Read Wall Connector live status"
+          "charger_live_status": "Read Wall Connector live status",
+          "charging_history": "Read charging history"
         },
         "data_description": {
           "scan_interval_minutes": "Minimum 5. Each poll is one state read, plus one billed vehicle data read only when the car is online.",
@@ -64,7 +65,8 @@
           "proxy_url": "Base URL of your tesla-http-proxy (https; plain http only on localhost). Required for commands.",
           "proxy_ca_cert": "Optional path to a CA certificate file that signed the proxy's TLS certificate.",
           "cached_data": "Reads Tesla's last known copy of the car data (no location) once per sleep, on the first poll after the car goes away (typically 1 to 3 requests a day). Each request is billed by Tesla. Never wakes the car. Off: no cached read, and the data-as-of entities still work from the last live read, at no cost.",
-          "charger_live_status": "While a Wall Connector is plugged in, charging or faulted, reads its live status on every energy poll (one billed data request per site); when all are idle, at most once an hour."
+          "charger_live_status": "While a Wall Connector is plugged in, charging or faulted, reads its live status on every energy poll (one billed data request per site); when all are idle, at most once an hour.",
+          "charging_history": "Reads Tesla's own charging history (public and Supercharger sessions) once a day and once after the car unplugs, for the last-session sensor and a chart card. One billed data request each time. Never wakes the car and is never read per dashboard view. Off: no history reads and no history entities."
         }
       }
     },
@@ -254,6 +256,12 @@
       },
       "wall_connector_status": {
         "name": "Charger status"
+      },
+      "last_charge_session": {
+        "name": "Last charge session"
+      },
+      "charging_history_updated": {
+        "name": "Charging history updated"
       }
     },
     "binary_sensor": {

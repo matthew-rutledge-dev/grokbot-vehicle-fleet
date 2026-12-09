@@ -360,7 +360,7 @@ async def test_cached_read_is_counted_as_data_usage(
 ) -> None:
     """The cached read goes in the billable data bucket of the local usage report."""
     mock_fleet(aioclient_mock, "asleep", cached=cached_payload(ms_ago(10)))
-    entry = make_entry()
+    entry = make_entry({"charging_history": False})
     await setup_entry(hass, entry)
     today = entry.runtime_data.usage.today()
     assert today["data"].billable == 1

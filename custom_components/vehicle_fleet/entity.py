@@ -10,6 +10,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from . import VehicleRuntime
 from .api import CommandsDisabled, FleetError, FleetVehicleOffline
 from .const import DOMAIN, STATE_ONLINE
+from .charging_history import ChargingHistoryCoordinator
 from .coordinator import VehicleFleetCoordinator
 from .energy import EnergySiteCoordinator
 
@@ -113,3 +114,24 @@ class WallConnectorEntity(CoordinatorEntity[EnergySiteCoordinator]):
     def connector(self) -> dict[str, Any]:
         """Current snapshot for this DIN."""
         return self.coordinator.connector(self.din)
+
+
+class ChargingHistoryEntity(CoordinatorEntity[ChargingHistoryCoordinator]):
+    """A charging-history entity on the car's device. unique_id is ``{vin}-{key}``."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, vehicle: VehicleRuntime, key: str) -> None:
+        """Initialize. ``vehicle.history`` must be set."""
+        assert vehicle.history is not None
+        super().__init__(vehicle.history)
+        self.vehicle = vehicle
+        self.key = key
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{vehicle.vin}-{key}"
+        self._attr_device_info = vehicle.device
+
+    @property
+    def available(self) -> bool:
+        """Off after a 403 or 412 (the feature turned itself off)."""
+        return super().available and not self.coordinator.disabled
