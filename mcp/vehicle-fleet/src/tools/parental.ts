@@ -1,6 +1,6 @@
 /**
- * Parental Controls commands (Tesla Fleet API, "Vehicle Commands"). Listed whenever read-only is off
- * (no extra opt-in flag); hidden and refused in read-only mode, which fails closed.
+ * Parental Controls commands (Tesla Fleet API, "Vehicle Commands"). Listed only when read-only is off AND
+ * TESLA_FLEET_ENABLE_PARENTAL is on (opt-in, default off, like Valet); hidden and refused otherwise (fails closed).
  *
  * Signed through your own tesla-http-proxy (TESLA_COMMAND_PROXY_URL), like the other vehicle
  * commands; the docs do not list these as unsigned, so there is no REST fallback. The stock proxy
@@ -84,6 +84,7 @@ function parentalCommand(o: {
 }): ToolDef {
   return {
     kind: "command",
+    optIn: "parental",
     tool: {
       name: o.name,
       description: `${o.description} Signed via your tesla-http-proxy (scope vehicle_cmds); ${PROXY_NOTE} Needs an explicit vin. Without confirm=true returns a dry-run. Requires the vehicle to be online already (never auto-wakes).`,
@@ -102,6 +103,8 @@ function parentalCommand(o: {
       return runVehicle(args, ctx, {
         name: o.name, scope: "vehicle_cmds", readBack: READ_BACK, requireExplicitVin: true,
         notes: o.withPin ? [pinNote(ctx), PROXY_NOTE] : [PROXY_NOTE],
+        // Before the VIN lookup, online check and fleet_status, so a missing or bad PIN costs nothing.
+        precheck: o.withPin ? (c) => { parentalPin(c); } : undefined,
         previewPlan: () => preview,
         plan: async () => (o.withPin
           ? { steps: [{ endpoint: o.name, body: { ...body, pin: parentalPin(ctx) } }], preview: preview.preview }

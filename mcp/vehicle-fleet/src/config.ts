@@ -56,6 +56,7 @@ export const ENV = {
   AUDIT_LOG: "TESLA_FLEET_AUDIT_LOG",
   AUDIT_FULL_VIN: "TESLA_FLEET_AUDIT_FULL_VIN",
   ENABLE_VALET: "TESLA_FLEET_ENABLE_VALET",
+  ENABLE_PARENTAL: "TESLA_FLEET_ENABLE_PARENTAL",
   VALET_PIN: "TESLA_FLEET_VALET_PIN",
   PARENTAL_PIN: "TESLA_FLEET_PARENTAL_PIN",
   ENABLE_EXPERIMENTAL: "TESLA_FLEET_ENABLE_EXPERIMENTAL_COMMANDS",
@@ -204,6 +205,8 @@ export type Config = {
   auditFullVin: boolean;
   /** Opt-in (TESLA_FLEET_ENABLE_VALET, default off): set_valet_mode / reset_valet_pin listed (still needs read-only off). */
   valetEnabled: boolean;
+  /** Opt-in (TESLA_FLEET_ENABLE_PARENTAL, default off): the five Parental Controls commands listed (still needs read-only off). */
+  parentalEnabled: boolean;
   /** TESLA_FLEET_VALET_PIN is set (the value itself is read only at send time and never stored here). */
   valetPinConfigured: boolean;
   /** TESLA_FLEET_PARENTAL_PIN is set (read only at send time, never stored here). */
@@ -355,6 +358,7 @@ export function loadConfig(env: Env = process.env): Config {
     auditLogPath,
     auditFullVin: resolveAuditFullVin(env, warnings),
     valetEnabled: readOptInFlag(ENV.ENABLE_VALET, env),
+    parentalEnabled: readOptInFlag(ENV.ENABLE_PARENTAL, env),
     valetPinConfigured: readEnv(ENV.VALET_PIN, env) !== undefined,
     parentalPinConfigured: readEnv(ENV.PARENTAL_PIN, env) !== undefined,
     experimentalEnabled: readOptInFlag(ENV.ENABLE_EXPERIMENTAL, env),

@@ -35,12 +35,14 @@ export type ToolMode = {
   nhtsaEnabled?: boolean;
   /** Opt-in flags (default off: undefined = off). */
   valetEnabled?: boolean;
+  parentalEnabled?: boolean;
   experimentalEnabled?: boolean;
 };
 
 /** Opt-in flag is on for this tool (true for tools without an opt-in). */
 export function optInOn(def: ToolDef, mode: ToolMode): boolean {
   if (def.optIn === "valet") return mode.valetEnabled === true;
+  if (def.optIn === "parental") return mode.parentalEnabled === true;
   if (def.optIn === "experimental") return mode.experimentalEnabled === true;
   return true;
 }

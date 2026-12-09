@@ -107,7 +107,7 @@ test("TESLA_FLEET_READ_ONLY=false exposes commands; no confirm = dry-run with ze
   try {
     const names = (await c.listTools()).tools.map((t) => t.name).sort();
     assert.deepEqual(names, [...READ_TOOLS, ...COMMANDS, ...LOCATION_TOOLS].sort());
-    assert.equal(names.length, 78);
+    assert.equal(names.length, 73);
     assert.ok(names.includes("get_api_usage"));
     const before = hits.length;
     const b = text(await c.callTool({ name: "door_lock", arguments: {} }));
@@ -187,7 +187,7 @@ test("opt-in commands over stdio: placeholders = off; both flags on (with comman
   } finally {
     await off.close();
   }
-  const on = await connect({ ...live(), TESLA_FLEET_READ_ONLY: "false", TESLA_FLEET_ENABLE_VALET: "1", TESLA_FLEET_VALET_PIN: "7391", TESLA_FLEET_ENABLE_EXPERIMENTAL_COMMANDS: "1" });
+  const on = await connect({ ...live(), TESLA_FLEET_READ_ONLY: "false", TESLA_FLEET_ENABLE_VALET: "1", TESLA_FLEET_VALET_PIN: "7391", TESLA_FLEET_ENABLE_PARENTAL: "1", TESLA_FLEET_ENABLE_EXPERIMENTAL_COMMANDS: "1" });
   try {
     const tools = (await on.listTools()).tools;
     const names = tools.map((t) => t.name).sort();

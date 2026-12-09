@@ -11,7 +11,7 @@ import {
 } from "./helpers.js";
 
 const PIN = "4826";
-const ON = { TESLA_FLEET_READ_ONLY: "false", TESLA_DEFAULT_VIN: VIN, TESLA_FLEET_PARENTAL_PIN: PIN };
+const ON = { TESLA_FLEET_READ_ONLY: "false", TESLA_FLEET_ENABLE_PARENTAL: "1", TESLA_DEFAULT_VIN: VIN, TESLA_FLEET_PARENTAL_PIN: PIN };
 const intent = { confirm: true, user_request: "please do it" };
 const ok: Route = () => ({ status: 200, body: { response: { result: true, reason: "" } } });
 const cmd = (n: string, r: Route = ok) => ({ [`POST ${PROXY}/api/1/vehicles/${VIN}/command/${n}`]: r });
@@ -45,7 +45,36 @@ test("read-only (default, explicit, placeholder, junk value) hides and refuses a
   }
 });
 
-test("read-only off: all five are listed with no extra opt-in flag; PIN is not in any tool schema", async () => {
+test("opt-in: hidden unless read-only is off AND TESLA_FLEET_ENABLE_PARENTAL is on (read-only wins); refused when hidden, nothing sent", async () => {
+  const cases: Array<[Record<string, string>, string]> = [
+    [{ TESLA_FLEET_READ_ONLY: "false" }, "optInRequired"],
+    [{ TESLA_FLEET_READ_ONLY: "false", TESLA_FLEET_ENABLE_PARENTAL: "maybe" }, "optInRequired"],
+    [{ TESLA_FLEET_READ_ONLY: "false", TESLA_FLEET_ENABLE_PARENTAL: "${TESLA_FLEET_ENABLE_PARENTAL}" }, "optInRequired"],
+    [{ TESLA_FLEET_ENABLE_PARENTAL: "1" }, "readOnly"],
+    [{ TESLA_FLEET_READ_ONLY: "true", TESLA_FLEET_ENABLE_PARENTAL: "1" }, "readOnly"],
+  ];
+  for (const [envx, code] of cases) {
+    const { ctx, calls } = setup(baseEnv({ TESLA_DEFAULT_VIN: VIN, TESLA_FLEET_PARENTAL_PIN: PIN, ...envx }), allCmds());
+    const c = await connect(ctx);
+    const names = (await c.listTools()).tools.map((t) => t.name);
+    for (const n of PARENTAL_COMMANDS) {
+      assert.ok(!names.includes(n), `${n} hidden ${JSON.stringify(envx)}`);
+      const res = await c.callTool({ name: n, arguments: { ...ARGS[n], vin: VIN, ...intent } });
+      assert.equal(isError(res), true);
+      assert.equal(body(res)[code], code === "readOnly" ? true : "TESLA_FLEET_ENABLE_PARENTAL", `${n} ${JSON.stringify(envx)}`);
+      assert.equal(body(res).sent, false);
+      assert.ok(!JSON.stringify(body(res)).includes(PIN));
+    }
+    assert.equal(calls.length, 0, JSON.stringify(envx));
+  }
+  for (const v of ["1", "true", "yes", "on"]) {
+    const { ctx } = setup(baseEnv({ ...ON, TESLA_FLEET_ENABLE_PARENTAL: v }));
+    const names = (await (await connect(ctx)).listTools()).tools.map((t) => t.name);
+    assert.ok(PARENTAL_COMMANDS.every((n) => names.includes(n)), v);
+  }
+});
+
+test("read-only off and TESLA_FLEET_ENABLE_PARENTAL on: all five are listed; PIN is not in any tool schema", async () => {
   const { ctx } = setup(baseEnv(ON));
   const tools = (await (await connect(ctx)).listTools()).tools;
   for (const n of PARENTAL_COMMANDS) assert.ok(tools.some((t) => t.name === n), n);
@@ -212,7 +241,7 @@ test("PIN is never accepted as an argument (any spelling) and a bad env PIN is r
   }
   for (const [pin, code] of [[undefined, "parental_pin_not_configured"], ["12345", "parental_pin_invalid"], ["12a4", "parental_pin_invalid"], ["", "parental_pin_not_configured"]] as const) {
     for (const n of ["parental_controls_activate", "parental_controls_deactivate"]) {
-      const envx: Record<string, string> = { TESLA_FLEET_READ_ONLY: "false", TESLA_DEFAULT_VIN: VIN };
+      const envx: Record<string, string> = { TESLA_FLEET_READ_ONLY: "false", TESLA_FLEET_ENABLE_PARENTAL: "1", TESLA_DEFAULT_VIN: VIN };
       if (pin !== undefined) envx.TESLA_FLEET_PARENTAL_PIN = pin;
       const { ctx, calls } = setup(baseEnv(envx), cmd(n));
       const b = body(await (await connect(ctx)).callTool({ name: n, arguments: { vin: VIN, ...intent } }));
@@ -223,7 +252,7 @@ test("PIN is never accepted as an argument (any spelling) and a bad env PIN is r
     }
   }
   // The PIN-free commands do not need it.
-  const { ctx, calls } = setup(baseEnv({ TESLA_FLEET_READ_ONLY: "false", TESLA_DEFAULT_VIN: VIN }), allCmds());
+  const { ctx, calls } = setup(baseEnv({ TESLA_FLEET_READ_ONLY: "false", TESLA_FLEET_ENABLE_PARENTAL: "1", TESLA_DEFAULT_VIN: VIN }), allCmds());
   const c = await connect(ctx);
   for (const n of ["parental_controls_enable_setting", "parental_controls_set_speed_limit", "parental_controls_clear_pin_admin"]) {
     assert.equal(body(await c.callTool({ name: n, arguments: { ...ARGS[n], vin: VIN, ...intent } })).ok, true, n);
@@ -246,6 +275,40 @@ test("a reply that echoes the request never leaks the PIN (400 body, result:fals
       assert.deepEqual(sentBody(cmdCalls(calls)[0]), { pin: PIN });
       assert.ok(!JSON.stringify(res).includes(PIN), `${n} ${label}: ${JSON.stringify(res)}`);
     }
+  }
+});
+
+test("a missing or malformed PIN is refused before any network call (VIN lookup, online check, fleet_status): no billable reads", async () => {
+  for (const [pin, code] of [[undefined, "parental_pin_not_configured"], ["12345", "parental_pin_invalid"], ["12a4", "parental_pin_invalid"]] as const) {
+    for (const n of ["parental_controls_activate", "parental_controls_deactivate"]) {
+      const envx: Record<string, string> = { TESLA_FLEET_READ_ONLY: "false", TESLA_FLEET_ENABLE_PARENTAL: "1" };
+      if (pin !== undefined) envx.TESLA_FLEET_PARENTAL_PIN = pin;
+      const { ctx, calls } = setup(baseEnv(envx), allCmds());
+      const c = await connect(ctx);
+      // explicit vin and no vin: both refuse locally with zero HTTP
+      for (const args of [{ vin: VIN, ...intent }, { ...intent }]) {
+        const b = body(await c.callTool({ name: n, arguments: args }));
+        assert.equal(b.code, code, `${n} ${String(pin)}`);
+        assert.equal(b.sent, false);
+        if (pin) assert.ok(!JSON.stringify(b).includes(pin));
+      }
+      assert.equal(calls.length, 0, `${n}: zero HTTP`);
+    }
+  }
+  // A good PIN still goes through the online check and fleet_status before the command.
+  const { ctx, calls } = setup(baseEnv(ON), cmd("parental_controls_activate"));
+  assert.equal(body(await (await connect(ctx)).callTool({ name: "parental_controls_activate", arguments: { vin: VIN, ...intent } })).ok, true);
+  assert.ok(calls.some((x) => x.url.endsWith(`/api/1/vehicles/${VIN}`) || x.url.includes("fleet_status")));
+});
+
+test("proxy_too_old carries vinLast4 like the other results and no full VIN", async () => {
+  const route: Route = () => ({ status: 400, body: { response: null, error: "invalid_command", error_description: "" } });
+  for (const n of PARENTAL_COMMANDS) {
+    const { ctx } = setup(baseEnv(ON), cmd(n, route));
+    const b = body(await (await connect(ctx)).callTool({ name: n, arguments: { ...ARGS[n], vin: VIN, ...intent } }));
+    assert.equal(b.code, "proxy_too_old", n);
+    assert.equal(b.vinLast4, VIN.slice(-4), n);
+    assert.ok(!JSON.stringify(b).includes(VIN), n);
   }
 });
 

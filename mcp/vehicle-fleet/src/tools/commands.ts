@@ -577,6 +577,11 @@ export type SendOpts = {
   extraChecks?: string[];
   /** Extra notes shown in previews. */
   notes?: string[];
+  /**
+   * Local check run on a confirmed call before any network request (VIN lookup, online check,
+   * fleet_status), so a refusal here costs nothing. Throw a LocalRefusal.
+   */
+  precheck?: (ctx: ToolContext) => void;
   scope: string;
   readBack: string;
   requireExplicitVin?: boolean;
@@ -619,6 +624,7 @@ export async function runVehicle(args: ToolArgs, ctx: ToolContext, o: SendOpts):
     };
   }
   requireIntent(args);
+  o.precheck?.(ctx);
   if (ctx.config.dryRun) {
     const p = o.previewPlan();
     const vin = offlineVin(args, ctx, o.requireExplicitVin);
@@ -669,7 +675,7 @@ export async function runVehicle(args: ToolArgs, ctx: ToolContext, o: SendOpts):
       if (e instanceof FleetApiError && e.info.code === "invalid_command" && PROXY_NEWER_THAN_V041_COMMANDS.has(s.endpoint)) {
         // The proxy refused before anything reached the car: say so, and say what to do.
         return {
-          ok: false, ...(done.length ? { sent: "partial", failedStepSent: false } : { sent: false }), command: o.name, code: "proxy_too_old",
+          ok: false, ...(done.length ? { sent: "partial", failedStepSent: false } : { sent: false }), command: o.name, vinLast4: vin.slice(-4), code: "proxy_too_old",
           error: PROXY_TOO_OLD_MESSAGE,
           hint: "Ask the operator to deploy a tesla-http-proxy release newer than v0.4.1 once Tesla tags one. This plugin does not fall back to an unsigned request.",
           ...(multi ? { failedStep: s.endpoint, completedSteps: done } : {}),

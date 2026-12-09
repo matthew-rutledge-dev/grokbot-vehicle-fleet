@@ -145,8 +145,9 @@ export const READ_TOOLS: ToolDef[] = [
         rule: "set_valet_mode / reset_valet_pin: listed only when read-only is off AND TESLA_FLEET_ENABLE_VALET is on. The PIN comes only from TESLA_FLEET_VALET_PIN and is never shown.",
       },
       parentalControls: {
+        enabled: ctx.config.parentalEnabled,
         pinConfigured: ctx.config.parentalPinConfigured,
-        rule: "parental_controls_activate / _deactivate / _enable_setting / _set_speed_limit / _clear_pin_admin: listed whenever read-only is off. Activate and deactivate use the PIN from TESLA_FLEET_PARENTAL_PIN, which is never shown. They need a tesla-http-proxy release newer than v0.4.1; on older proxies a confirmed call returns proxy_too_old and nothing is executed.",
+        rule: "parental_controls_activate / _deactivate / _enable_setting / _set_speed_limit / _clear_pin_admin: listed only when read-only is off AND TESLA_FLEET_ENABLE_PARENTAL is on (opt-in, default off). Activate and deactivate use the PIN from TESLA_FLEET_PARENTAL_PIN, which is never shown. They need a tesla-http-proxy release newer than v0.4.1; on older proxies a confirmed call returns proxy_too_old and nothing is executed.",
       },
     }),
   },

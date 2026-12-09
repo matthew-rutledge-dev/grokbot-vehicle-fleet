@@ -2,12 +2,19 @@
 
 ## Unreleased
 
-MCP server: five new command tools for Tesla's Parental Controls (tool counts: 32 read-only, 78 with commands on, 82 with both opt-ins; two fewer each with location off). No Home Assistant change, no new API calls except when a confirmed command is sent, no wakes.
+MCP server: five new opt-in command tools for Tesla's Parental Controls (tool counts: 32 read-only, 73 with commands on, 82 with all three opt-ins; two fewer each with location off). No Home Assistant change, no new API calls except when a confirmed command is sent, no wakes.
 
-- **`parental_controls_activate`, `parental_controls_deactivate`, `parental_controls_enable_setting`, `parental_controls_set_speed_limit` (mph), `parental_controls_clear_pin_admin`.** Same gates as the other vehicle commands: hidden and refused while `TESLA_FLEET_READ_ONLY` is on (fails closed), `confirm=true` and `user_request` required, dry-run and `TESLA_FLEET_DRY_RUN` supported, explicit `vin`, online check, never wakes, signed through your configured `tesla-http-proxy`. No unsigned fallback.
-- **Needs a newer proxy.** Tesla's `tesla-http-proxy` v0.4.1 and older does not handle these commands (they are only on `vehicle-command` main). On such a proxy a confirmed call returns `code: proxy_too_old` ("needs a release newer than v0.4.1"), `sent: false`.
+- **`parental_controls_activate`, `parental_controls_deactivate`, `parental_controls_enable_setting`, `parental_controls_set_speed_limit` (mph), `parental_controls_clear_pin_admin`.** Opt-in behind the new `TESLA_FLEET_ENABLE_PARENTAL` (default off), modeled on the Valet opt-in: hidden and refused unless it is on, and hidden and refused while `TESLA_FLEET_READ_ONLY` is on whatever the flag says (read-only wins, fails closed). Otherwise the same gates as the other vehicle commands: `confirm=true` and `user_request` required, dry-run and `TESLA_FLEET_DRY_RUN` supported, explicit `vin`, online check, never wakes, signed through your configured `tesla-http-proxy`. No unsigned fallback.
+- **Needs a newer proxy.** Tesla's `tesla-http-proxy` v0.4.1 and older does not handle these commands (they are only on `vehicle-command` main). On such a proxy a confirmed call returns `code: proxy_too_old` ("needs a release newer than v0.4.1"), `sent: false`, with `vinLast4` like the other results.
+- **PIN checked before any read.** A missing or malformed `TESLA_FLEET_PARENTAL_PIN` is refused before the VIN lookup, online check and `fleet_status`, so it makes no billable calls.
 - **PIN.** New `TESLA_FLEET_PARENTAL_PIN` (4 digits), read at send time for activate and deactivate only. Never a tool argument, never logged or shown (previews show a placeholder), scrubbed from every command result and error and from stderr.
 - Docs: README, the commands, in-car and boundary skills and the in-car guide note the proxy requirement. The README tool-count line is corrected to the current numbers.
+
+Packaging only. No integration or MCP server code changes.
+
+- **Brand icon.** Added `custom_components/vehicle_fleet/brand/icon.png` (256 x 256) and `brand/icon@2x.png` (512 x 512), rendered from the project's own `assets/logo.svg` (a generic car with signal arcs). Home Assistant 2026.3 and newer shows these local brand images. No Tesla logo or trademark artwork is used.
+- **Validation.** New `.github/workflows/validate.yml` runs the HACS action (category `integration`, no ignored checks) and hassfest on every push, pull request, a weekly schedule and manual runs. The existing `ci.yml` is unchanged.
+- **Docs.** "Open your Home Assistant instance" HACS badge added to the README and `docs/HOME-ASSISTANT.md`. `docs/HOME-ASSISTANT.md` now opens with a disclaimer that the integration is unofficial and not affiliated with Tesla.
 
 ## 0.9.3
 
@@ -329,7 +336,7 @@ Command tools. Still read-only by default; every command stays hidden and refuse
 - `climate_warm_up` preset: climate on plus setpoints, and seat / steering wheel heat and max defrost when the cached outside temperature is cold. Defaults are configurable with `TESLA_FLEET_DEFAULT_CLIMATE_TEMP_C`, `TESLA_FLEET_DEFAULT_SEAT_HEAT_LEVEL`, `TESLA_FLEET_DEFAULT_HEATED_SEATS`, `TESLA_FLEET_COLD_OUTSIDE_BELOW_C`, `TESLA_FLEET_DEFROST_OUTSIDE_BELOW_C` and `TESLA_FLEET_STEERING_WHEEL_HEAT_WHEN_COLD`.
 - Energy-site commands: `set_backup_reserve`, `set_operation_mode`, `set_storm_mode`, `set_grid_import_export` (scope `energy_cmds`; sent directly to the Fleet API).
 - `TESLA_FLEET_DRY_RUN=1`: confirmed commands are validated and return the exact request without sending it (VIN masked, navigation destination not echoed). Fails closed: unrecognised values turn dry-run on with a warning.
-- Command outcome is `state_unknown` (`sent: "unknown"`, no retry) for timeouts, 408, 5xx and connection errors after the request started; pre-connect failures stay `sent: false`. Multi-step presets report `sent: "partial"` when some steps ran.
+- Command outcome is `state_unknown` (`sent: "unknown"`, no retry) for timeouts, 408, 5xx and connection errors after the request started; pre-connect failures stay `sent: false`, with `vinLast4` like the other results. Multi-step presets report `sent: "partial"` when some steps ran.
 - Clearer command errors: `proxy_unreachable` and `proxy_tls_error` (not sent), and `missing_scope` names the scope and the auth-helper flag to add.
 - Auth helper: opt-in `--commands` / `TESLA_AUTH_COMMANDS` (vehicle_cmds, vehicle_charging_cmds) and `--energy-commands` / `TESLA_AUTH_ENERGY_COMMANDS` (energy_cmds); unknown flags are rejected. Default scopes unchanged.
 - `describe_boundary` shows the dry-run mode and climate defaults.
