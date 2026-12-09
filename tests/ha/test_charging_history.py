@@ -1384,3 +1384,33 @@ def test_sanitise_reason_cut_inside_placeholder_backs_up() -> None:
     out = sanitise_reason(raw)
     assert out == "x" * (MAX_REASON - 4) + " "
     assert "<" not in out
+
+
+# Review follow-ups for 0.9.11 -------------------------------------------------
+
+
+def test_cut_text_protects_only_our_placeholders() -> None:
+    from custom_components.vehicle_fleet.sanitize import PLACEHOLDERS, cut_text
+
+    assert set(PLACEHOLDERS) == {"<vin>", "<url>", "<redacted>"}
+    # "</body>" is not one of ours: the cut is the plain cut.
+    text = "abc</body>def"
+    assert cut_text(text, 6) == "abc</b"
+    assert cut_text(text, 6, "\u2026") == "abc</\u2026"
+    # ours are protected
+    text = "abc<vin>def"
+    assert cut_text(text, 6) == "abc"
+    assert cut_text("abc<url>def", 6) == "abc"
+    assert cut_text("abc<redacted>def", 8) == "abc"
+
+
+def test_cut_text_placeholder_at_start_longer_than_limit() -> None:
+    from custom_components.vehicle_fleet.sanitize import cut_text
+
+    # no ellipsis: keep the plain cut instead of returning ""
+    assert cut_text("<redacted>tail", 4) == "<red"
+    assert cut_text("<vin>tail", 3) == "<vi"
+    # with ellipsis: just the ellipsis
+    assert cut_text("<redacted>tail", 4, "\u2026") == "\u2026"
+    # a placeholder later in the text still backs up to before it
+    assert cut_text("ab<vin>tail", 4) == "ab"

@@ -115,8 +115,12 @@ sections:
     heading: Charging
     heading_style: title
     icon: mdi:ev-station
+  # The "Commands not available" note is shown when lock.<car>_lock is missing or
+  # unavailable. That lock exists only when commands are enabled, so this means
+  # commands are off or unavailable (it can also show briefly if the lock is
+  # unavailable for another reason).
   - type: markdown
-    content: <ha-icon icon="mdi:ev-station"></ha-icon> **Charging commands**<br>Commands off
+    content: <ha-icon icon="mdi:ev-station"></ha-icon> **Charging commands**<br>Commands not available (off or unavailable)
     tap_action:
       action: none
     hold_action:
@@ -523,8 +527,12 @@ sections:
     heading: Climate & seats
     heading_style: title
     icon: mdi:air-conditioner
+  # The "Commands not available" note is shown when lock.<car>_lock is missing or
+  # unavailable. That lock exists only when commands are enabled, so this means
+  # commands are off or unavailable (it can also show briefly if the lock is
+  # unavailable for another reason).
   - type: markdown
-    content: <ha-icon icon="mdi:air-conditioner"></ha-icon> **Climate & seats**<br>Commands off
+    content: <ha-icon icon="mdi:air-conditioner"></ha-icon> **Climate & seats**<br>Commands not available (off or unavailable)
     tap_action:
       action: none
     hold_action:
@@ -772,8 +780,12 @@ sections:
       state_not:
       - unavailable
       - unknown
+  # The "Commands not available" note is shown when lock.<car>_lock is missing or
+  # unavailable. That lock exists only when commands are enabled, so this means
+  # commands are off or unavailable (it can also show briefly if the lock is
+  # unavailable for another reason).
   - type: markdown
-    content: <ha-icon icon="mdi:gesture-tap-button"></ha-icon> **Controls**<br>Commands off
+    content: <ha-icon icon="mdi:gesture-tap-button"></ha-icon> **Controls**<br>Commands not available (off or unavailable)
     tap_action:
       action: none
     hold_action:

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.11
+
+Review follow-ups. No new entities, no command tools, no wakes.
+
+Home Assistant:
+- **`cut_text` protects only our own placeholders.** It used to treat any `<lowercase>` text as a placeholder. It now protects only the placeholders the redaction writes: `<vin>`, `<url>` and `<redacted>` (`PLACEHOLDERS` in `sanitize.py`). Text such as `</body>` or `<html>` is cut like plain text.
+- **Placeholder at the start, longer than the limit.** When the text starts with a placeholder that does not fit, backing up would have returned an empty string. Without an ellipsis the plain cut is kept instead. With an ellipsis the result is just the ellipsis.
+- **Preview PNG check.** The PNG scan now also reads the decompressed zTXt and iTXt text and any bytes after IEND. An optional check for brand, host or personal terms reads a comma-separated list from the `PUBLIC_GATE_TERMS` environment variable and is skipped, with a reason, when it is unset. The list is not stored in the repository. Tests plant dummy terms (`example-brand`, `host.example.com`) in each chunk type and after IEND.
+- **Glass example "Commands off" notes.** The note now reads "Commands not available (off or unavailable)", and a comment explains that it is shown when `lock.<car>_lock` is missing or unavailable.
+- **Docs.** Setup step 5 in `docs/HOME-ASSISTANT.md` names "Developer tools → YAML → Reload themes" next to `frontend.reload_themes`. The README development section documents the optional `PUBLIC_GATE_TERMS`.
+
 ## 0.9.10
 
 Review fixes for the error-text sanitiser and the glass dashboard example. No new entities, no command tools, no wakes.

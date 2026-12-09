@@ -57,24 +57,35 @@ def redact(text: Any) -> str:
     return " ".join(out.split())
 
 
-# A placeholder the redaction wrote, such as "<vin>", "<url>" or "<redacted>".
-_PLACEHOLDER_RE = re.compile(r"<[a-z]+>")
+# The placeholders the redaction writes. Only these are protected from a cut;
+# other angle-bracket text such as "</body>" or "<html>" is cut like plain text.
+PLACEHOLDERS = ("<vin>", "<url>", "<redacted>")
+_PLACEHOLDER_RE = re.compile("|".join(re.escape(p) for p in PLACEHOLDERS))
 
 
 def cut_text(text: str, limit: int, ellipsis: str = "") -> str:
-    """Cut ``text`` to ``limit`` characters without splitting a "<...>" placeholder.
+    """Cut ``text`` to ``limit`` characters without splitting a redaction placeholder.
 
     ``ellipsis`` is appended when something was cut and counts toward ``limit``.
-    If the cut would land inside a placeholder, it is moved back to just before
-    the "<", so the output never ends in a fragment such as "<vin".
+    If the cut would land inside one of ``PLACEHOLDERS`` (``<vin>``, ``<url>``,
+    ``<redacted>``), it is moved back to just before the "<", so the output never
+    ends in a fragment such as "<vin". Other angle-bracket text is not protected.
+
+    When the text starts with a placeholder that is longer than the room left,
+    backing up would leave nothing. Then the plain cut is kept instead (the
+    placeholder is cut, but it holds no private data), so the result is not empty
+    unless ``limit`` is 0.
     """
     if len(text) <= limit:
         return text
     keep = max(limit - len(ellipsis), 0)
+    plain = keep
     for match in _PLACEHOLDER_RE.finditer(text):
         if match.start() < keep < match.end():
             keep = match.start()
             break
+    if keep == 0 and plain > 0 and not ellipsis:
+        keep = plain
     return text[:keep] + ellipsis
 
 
