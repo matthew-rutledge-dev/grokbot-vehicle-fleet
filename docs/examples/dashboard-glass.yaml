@@ -1,0 +1,882 @@
+# Example "glass" Tesla view for the vehicle_fleet integration.
+# Placeholder ids: replace "example_car" with your car's device name and
+# "example_wall_connector" with your Wall Connector device name.
+# Core cards only, no HACS card needed. Pair it with the theme in
+# docs/examples/themes/vehicle_fleet_glass.yaml (dark mode).
+#
+#  * Command tiles ask for confirmation. Do not move them into automations.
+#  * Tiles for entities that may not exist (commands off, no route, no
+#    Wall Connector) are hidden with `visibility`. Buttons are hidden only
+#    when 'unavailable' (a button is 'unknown' until it is first pressed).
+#  * The Wall Connector section needs the local Wall Connector integration for
+#    the electrical details card; delete that card if you do not use it.
+#  * The VIN is shown as its last 6 characters only.
+title: Tesla
+path: tesla
+icon: mdi:car-electric
+type: sections
+max_columns: 3
+sections:
+- type: grid
+  cards:
+  - type: heading
+    heading: Example Car
+    heading_style: title
+    icon: mdi:car-electric
+    badges:
+    - type: entity
+      entity: sensor.example_car_vehicle_state
+      show_state: true
+      show_icon: true
+  - type: markdown
+    visibility:
+    - condition: state
+      entity: sensor.example_car_vehicle_state
+      state_not: online
+    content: '{% set d = states(''sensor.example_car_data_age'') %} **Car is {{ states(''sensor.example_car_vehicle_state'') }}.** Showing last known values{% if d not in [''unknown'',''unavailable''] %} from {{ relative_time(as_datetime(d)) }} ago{% endif %}. Nothing wakes it automatically.'
+  - type: gauge
+    entity: sensor.example_car_battery_level
+    name: Battery
+    min: 0
+    max: 100
+    unit: '%'
+    severity:
+      red: 0
+      yellow: 20
+      green: 40
+    grid_options:
+      columns: 6
+      rows: 3
+  - type: tile
+    entity: sensor.example_car_battery_range
+    name: Range
+    icon: mdi:map-marker-distance
+    grid_options:
+      columns: 6
+  - type: tile
+    entity: sensor.example_car_charging
+    name: Charging
+    icon: mdi:ev-station
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: sensor.example_car_charging
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: lock.example_car_lock
+    name: Doors
+    icon: mdi:car-door-lock
+    tap_action:
+      action: toggle
+      confirmation:
+        text: Lock or unlock the car?
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: lock.example_car_lock
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: device_tracker.example_car_location
+    name: Where it is
+    icon: mdi:map-marker
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: device_tracker.example_car_location
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: binary_sensor.example_car_sentry_mode
+    name: Sentry
+    grid_options:
+      columns: 6
+  - type: tile
+    entity: update.example_car_update
+    name: Software
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: update.example_car_update
+      state_not:
+      - unavailable
+      - unknown
+- type: grid
+  cards:
+  - type: heading
+    heading: Charging
+    heading_style: title
+    icon: mdi:ev-station
+  - type: markdown
+    content: <ha-icon icon="mdi:ev-station"></ha-icon> **Charging commands**<br>Commands off
+    tap_action:
+      action: none
+    hold_action:
+      action: none
+    visibility:
+    - condition: state
+      entity: binary_sensor.vehicle_fleet_commands_available
+      state: 'off'
+  - type: tile
+    entity: sensor.example_car_charging
+    name: Charging state
+    grid_options:
+      columns: 6
+  - type: tile
+    entity: sensor.example_car_charger_power
+    name: Charging power
+    grid_options:
+      columns: 6
+  - type: tile
+    entity: sensor.example_car_charge_energy_added
+    name: Energy added
+    icon: mdi:battery-plus
+    grid_options:
+      columns: 6
+  - type: tile
+    entity: sensor.example_car_time_to_full_charge
+    name: Full at
+    icon: mdi:battery-clock
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: sensor.example_car_time_to_full_charge
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: number.example_car_charge_limit
+    name: Charge limit
+    icon: mdi:battery-lock
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: number.example_car_charge_limit
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: sensor.example_car_charge_limit
+    name: Charge limit
+    icon: mdi:battery-lock
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: number.example_car_charge_limit
+      state:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: number.example_car_charge_current
+    name: Charge current
+    icon: mdi:current-ac
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: number.example_car_charge_current
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: switch.example_car_charge
+    name: Start / stop charging
+    icon: mdi:ev-plug-tesla
+    tap_action:
+      action: toggle
+      confirmation:
+        text: Start or stop charging the car?
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: switch.example_car_charge
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: binary_sensor.example_car_charge_cable
+    name: Cable
+    grid_options:
+      columns: 6
+  - type: tile
+    entity: binary_sensor.example_car_charge_port_door
+    name: Charge port
+    grid_options:
+      columns: 6
+- type: grid
+  cards:
+  - type: heading
+    heading: Charging history
+    heading_style: title
+    icon: mdi:chart-bar
+  - type: markdown
+    title: Recent charge sessions
+    content: |-
+      {% set sessions = (state_attr('sensor.example_car_last_charge_session', 'sessions') or [])[:8] %}
+      {% set values = sessions | map(attribute='energy_kwh') | reject('none') | list %}
+      {% set top = values | max if values else 0 %}
+      {% for s in sessions %}
+      {%- set kwh = s.energy_kwh or 0 -%}
+      {%- set filled = ((kwh / top * 12) | round(0, 'floor') | int) if top > 0 else 0 -%}
+      {{ as_timestamp(s.started) | timestamp_custom('%b %d') }}: {{ '█' * filled }}{{ '░' * (12 - filled) }} {{ kwh }} kWh{% if s.cost is not none %}, {{ s.cost }} {{ s.currency }}{% endif %}
+
+      {% else %}
+      No public or Supercharger sessions read yet.
+      {% endfor %}
+      <sub>Public chargers and Superchargers only. Home charger sessions are not in Tesla's history.</sub>
+    grid_options:
+      columns: 12
+  - type: tile
+    entity: sensor.example_car_last_charge_session
+    name: Last charge session
+    icon: mdi:ev-station
+    tap_action:
+      action: more-info
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: sensor.example_car_last_charge_session
+      state_not: unavailable
+  - type: tile
+    entity: sensor.example_car_charging_history_updated
+    name: History read
+    icon: mdi:cloud-download-outline
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: sensor.example_car_charging_history_updated
+      state_not:
+      - unavailable
+      - unknown
+- type: grid
+  cards:
+  - type: heading
+    heading: Home charger
+    heading_style: title
+    icon: mdi:ev-plug-tesla
+    badges:
+    - type: entity
+      entity: sensor.example_wall_connector_status
+      show_state: true
+      show_icon: false
+  - type: tile
+    entity: sensor.example_wall_connector_connected_vehicle
+    name: Plugged-in car
+    icon: mdi:car-electric
+    color: green
+    tap_action:
+      action: more-info
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: sensor.example_wall_connector_connected_vehicle
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: sensor.example_wall_connector_connected_vehicle
+    name: No car plugged in
+    icon: mdi:ev-plug-type2
+    color: grey
+    hide_state: true
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: sensor.example_wall_connector_connected_vehicle
+      state:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: sensor.example_wall_connector_power
+    name: Charging power
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: sensor.example_wall_connector_status
+      state:
+      - charging
+      - plugged_not_charging
+  - type: tile
+    entity: sensor.example_wall_connector_session_energy
+    name: Energy added
+    icon: mdi:battery-plus
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: sensor.example_wall_connector_status
+      state:
+      - charging
+      - plugged_not_charging
+  - type: tile
+    entity: sensor.example_wall_connector_last_session_energy
+    name: Last charge
+    icon: mdi:history
+    state_content:
+    - state
+    - vin_last6
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: sensor.example_wall_connector_last_session_energy
+      state_not:
+      - unavailable
+      - unknown
+  - type: history-graph
+    title: Charging history (3 days)
+    hours_to_show: 72
+    entities:
+    - entity: sensor.example_wall_connector_power
+      name: Power
+    - entity: sensor.example_wall_connector_connected_vehicle
+      name: Car
+  - type: logbook
+    title: Who charged (3 days)
+    hours_to_show: 72
+    entities:
+    - sensor.example_wall_connector_connected_vehicle
+  - type: entities
+    title: Charger electrical details
+    state_color: false
+    entities:
+    - entity: sensor.tesla_wall_connector_phase_a_voltage
+      name: Phase A volts
+    - entity: sensor.tesla_wall_connector_phase_a_current
+      name: Phase A amps
+    - entity: sensor.tesla_wall_connector_phase_b_voltage
+      name: Phase B volts
+    - entity: sensor.tesla_wall_connector_phase_b_current
+      name: Phase B amps
+    - entity: sensor.tesla_wall_connector_grid_voltage
+      name: Grid volts
+    - entity: sensor.tesla_wall_connector_grid_frequency
+      name: Grid frequency
+    - entity: sensor.tesla_wall_connector_mcu_temperature
+      name: Controller temperature
+    - entity: sensor.tesla_wall_connector_pcb_temperature
+      name: Circuit board temperature
+    - entity: sensor.example_wall_connector_fault_state
+      name: Fault code
+- type: grid
+  column_span: 2
+  cards:
+  - type: heading
+    heading: Location
+    heading_style: title
+    icon: mdi:map-marker
+    badges:
+    - type: entity
+      entity: device_tracker.example_car_location
+      show_state: true
+      show_icon: false
+  - type: map
+    title: Where the car is
+    entities:
+    - entity: device_tracker.example_car_location
+      label_mode: name
+      display_mode: icon
+      focus: true
+    hours_to_show: 24
+    default_zoom: 15
+    theme_mode: auto
+    grid_options:
+      columns: full
+      rows: 7
+    visibility:
+    - condition: state
+      entity: device_tracker.example_car_location
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    columns: 3
+    square: false
+    grid_options:
+      columns: full
+    visibility:
+    - condition: state
+      entity: sensor.example_car_vehicle_state
+      state: online
+    - condition: state
+      entity: sensor.example_car_time_to_arrival
+      state_not:
+      - unavailable
+      - unknown
+    cards:
+    - type: tile
+      entity: sensor.example_car_time_to_arrival
+      name: Arrive at
+      icon: mdi:flag-checkered
+    - type: tile
+      entity: sensor.example_car_distance_to_arrival
+      name: Distance left
+      icon: mdi:map-marker-distance
+    - type: tile
+      entity: sensor.example_car_speed
+      name: Speed
+      visibility:
+      - condition: numeric_state
+        entity: sensor.example_car_speed
+        above: 0
+    - type: tile
+      entity: sensor.example_car_destination
+      name: Going to
+      icon: mdi:map-marker-star
+      visibility:
+      - condition: state
+        entity: sensor.example_car_destination
+        state_not:
+        - unavailable
+        - unknown
+    - type: tile
+      entity: sensor.example_car_traffic_delay
+      name: Traffic delay
+      icon: mdi:traffic-light
+      visibility:
+      - condition: state
+        entity: sensor.example_car_traffic_delay
+        state_not:
+        - unavailable
+        - unknown
+    - type: tile
+      entity: sensor.example_car_battery_on_arrival
+      name: Battery on arrival
+      icon: mdi:battery-arrow-down
+      visibility:
+      - condition: state
+        entity: sensor.example_car_battery_on_arrival
+        state_not:
+        - unavailable
+        - unknown
+  - type: markdown
+    title: Open in a maps app
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: device_tracker.example_car_location
+      state_not:
+      - unavailable
+      - unknown
+    content: |-
+      {% set la = state_attr('device_tracker.example_car_location','latitude') %} {% set lo = state_attr('device_tracker.example_car_location','longitude') %} {% if la is not none and lo is not none %} [Google Maps](https://www.google.com/maps/search/?api=1&query={{ la }},{{ lo }}) &nbsp;·&nbsp; [Waze](https://waze.com/ul?ll={{ la }},{{ lo }}&navigate=yes) &nbsp;·&nbsp; [Apple Maps](https://maps.apple.com/?ll={{ la }},{{ lo }}&q=Car) {% set dh = distance('device_tracker.example_car_location','zone.home') %} {% if dh is number %}
+      {{ dh | round(1) }} mi from home{% endif %} {% endif %}
+- type: grid
+  cards:
+  - type: heading
+    heading: Climate & seats
+    heading_style: title
+    icon: mdi:air-conditioner
+  - type: markdown
+    content: <ha-icon icon="mdi:air-conditioner"></ha-icon> **Climate & seats**<br>Commands off
+    tap_action:
+      action: none
+    hold_action:
+      action: none
+    visibility:
+    - condition: state
+      entity: binary_sensor.vehicle_fleet_commands_available
+      state: 'off'
+  - type: tile
+    entity: climate.example_car_climate
+    name: Cabin climate
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: climate.example_car_climate
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: sensor.example_car_inside_temperature
+    name: Inside
+    grid_options:
+      columns: 6
+  - type: tile
+    entity: sensor.example_car_outside_temperature
+    name: Outside
+    grid_options:
+      columns: 6
+  - type: tile
+    entity: switch.example_car_defrost
+    name: Max defrost
+    icon: mdi:car-defrost-front
+    tap_action:
+      action: toggle
+      confirmation:
+        text: Turn max defrost on or off?
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: switch.example_car_defrost
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: switch.example_car_steering_wheel_heater
+    name: Steering wheel heat
+    icon: mdi:steering
+    tap_action:
+      action: toggle
+      confirmation:
+        text: Turn the steering wheel heater on or off?
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: switch.example_car_steering_wheel_heater
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: climate.example_car_cabin_overheat_protection
+    name: Cabin overheat protection
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: climate.example_car_cabin_overheat_protection
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: select.example_car_seat_heater_front_left
+    name: Front left seat
+    icon: mdi:car-seat-heater
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: select.example_car_seat_heater_front_left
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: select.example_car_seat_heater_front_right
+    name: Front right seat
+    icon: mdi:car-seat-heater
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: select.example_car_seat_heater_front_right
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: select.example_car_seat_heater_rear_left
+    name: Rear left seat
+    icon: mdi:car-seat-heater
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: select.example_car_seat_heater_rear_left
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: select.example_car_seat_heater_rear_right
+    name: Rear right seat
+    icon: mdi:car-seat-heater
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: select.example_car_seat_heater_rear_right
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: select.example_car_seat_heater_rear_center
+    name: Rear middle seat
+    icon: mdi:car-seat-heater
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: select.example_car_seat_heater_rear_center
+      state_not:
+      - unavailable
+      - unknown
+- type: grid
+  cards:
+  - type: heading
+    heading: Doors, windows & tires
+    heading_style: title
+    icon: mdi:car-door
+  - type: markdown
+    grid_options:
+      columns: 12
+    content: |-
+      {% set items = [
+        ('Driver front door','binary_sensor.example_car_front_driver_door'),
+        ('Driver rear door','binary_sensor.example_car_rear_driver_door'),
+        ('Passenger front door','binary_sensor.example_car_front_passenger_door'),
+        ('Passenger rear door','binary_sensor.example_car_rear_passenger_door'),
+        ('Frunk','binary_sensor.example_car_frunk'),
+        ('Trunk','binary_sensor.example_car_trunk'),
+        ('Charge port','binary_sensor.example_car_charge_port_door'),
+        ('Driver front window','binary_sensor.example_car_front_driver_window'),
+        ('Driver rear window','binary_sensor.example_car_rear_driver_window'),
+        ('Passenger front window','binary_sensor.example_car_front_passenger_window'),
+        ('Passenger rear window','binary_sensor.example_car_rear_passenger_window')] %}
+      {% set o = namespace(l=[]) %} {% for n, e in items %}{% if states(e) == 'on' %}{% set o.l = o.l + [n] %}{% endif %}{% endfor %} {% if o.l | length == 0 %}**All closed.**{% else %}**Open:** {{ o.l | join(', ') }}{% endif %}
+  - type: grid
+    columns: 4
+    square: false
+    grid_options:
+      columns: full
+    cards:
+    - type: tile
+      entity: binary_sensor.example_car_front_driver_door
+      name: Driver front
+      vertical: true
+    - type: tile
+      entity: binary_sensor.example_car_front_passenger_door
+      name: Passenger front
+      vertical: true
+    - type: tile
+      entity: binary_sensor.example_car_rear_driver_door
+      name: Driver rear
+      vertical: true
+    - type: tile
+      entity: binary_sensor.example_car_rear_passenger_door
+      name: Passenger rear
+      vertical: true
+    - type: tile
+      entity: binary_sensor.example_car_frunk
+      name: Frunk
+      vertical: true
+    - type: tile
+      entity: binary_sensor.example_car_trunk
+      name: Trunk
+      vertical: true
+    - type: tile
+      entity: binary_sensor.example_car_front_driver_window
+      name: Window DF
+      vertical: true
+    - type: tile
+      entity: binary_sensor.example_car_front_passenger_window
+      name: Window PF
+      vertical: true
+    - type: tile
+      entity: binary_sensor.example_car_rear_driver_window
+      name: Window DR
+      vertical: true
+    - type: tile
+      entity: binary_sensor.example_car_rear_passenger_window
+      name: Window PR
+      vertical: true
+  - type: grid
+    columns: 2
+    square: false
+    grid_options:
+      columns: full
+    cards:
+    - type: tile
+      entity: sensor.example_car_tire_pressure_front_left
+      name: Front left
+    - type: tile
+      entity: sensor.example_car_tire_pressure_front_right
+      name: Front right
+    - type: tile
+      entity: sensor.example_car_tire_pressure_rear_left
+      name: Rear left
+    - type: tile
+      entity: sensor.example_car_tire_pressure_rear_right
+      name: Rear right
+  - type: history-graph
+    title: Tire pressure (7 days)
+    hours_to_show: 168
+    entities:
+    - entity: sensor.example_car_tire_pressure_front_left
+      name: Front left
+    - entity: sensor.example_car_tire_pressure_front_right
+      name: Front right
+    - entity: sensor.example_car_tire_pressure_rear_left
+      name: Rear left
+    - entity: sensor.example_car_tire_pressure_rear_right
+      name: Rear right
+- type: grid
+  cards:
+  - type: heading
+    heading: Controls
+    heading_style: title
+    icon: mdi:gesture-tap-button
+  - type: markdown
+    content: Every tap asks first. Commands only work while the car is awake.
+    visibility:
+    - condition: state
+      entity: binary_sensor.vehicle_fleet_commands_available
+      state: 'on'
+  - type: markdown
+    content: <ha-icon icon="mdi:gesture-tap-button"></ha-icon> **Controls**<br>Commands off
+    tap_action:
+      action: none
+    hold_action:
+      action: none
+    visibility:
+    - condition: state
+      entity: binary_sensor.vehicle_fleet_commands_available
+      state: 'off'
+  - type: tile
+    entity: button.example_car_wake
+    name: Wake car
+    icon: mdi:alarm
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.example_car_wake
+      confirmation:
+        text: Wake the car? This is billed as a wake call.
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: button.example_car_wake
+      state_not: unavailable
+  - type: tile
+    entity: lock.example_car_lock
+    name: Lock / unlock
+    icon: mdi:car-key
+    tap_action:
+      action: toggle
+      confirmation:
+        text: Lock or unlock the car?
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: lock.example_car_lock
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: button.example_car_homelink
+    name: Garage door (HomeLink)
+    icon: mdi:garage
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.example_car_homelink
+      confirmation:
+        text: Open or close the garage door through the car? Only works when the car is home and awake.
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: button.example_car_homelink
+      state_not: unavailable
+  - type: tile
+    entity: button.example_car_flash_lights
+    name: Flash lights
+    icon: mdi:car-light-high
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.example_car_flash_lights
+      confirmation:
+        text: Flash the lights?
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: button.example_car_flash_lights
+      state_not: unavailable
+  - type: tile
+    entity: button.example_car_honk_horn
+    name: Honk horn
+    icon: mdi:bullhorn
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.example_car_honk_horn
+      confirmation:
+        text: Honk the horn?
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: button.example_car_honk_horn
+      state_not: unavailable
+  - type: tile
+    entity: switch.example_car_sentry_mode
+    name: Sentry mode
+    icon: mdi:cctv
+    tap_action:
+      action: toggle
+      confirmation:
+        text: Turn Sentry mode on or off?
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: switch.example_car_sentry_mode
+      state_not:
+      - unavailable
+      - unknown
+- type: grid
+  cards:
+  - type: heading
+    heading: Tesla API usage
+    heading_style: subtitle
+    icon: mdi:api
+  - type: statistics-graph
+    title: Calls per day
+    chart_type: bar
+    period: day
+    days_to_show: 14
+    stat_types:
+    - change
+    entities:
+    - entity: sensor.fleet_api_usage_data_calls_today
+      name: Data
+    - entity: sensor.fleet_api_usage_command_calls_today
+      name: Commands
+    - entity: sensor.fleet_api_usage_wake_calls_today
+      name: Wakes
+    - entity: sensor.fleet_api_usage_other_calls_today_unpriced
+      name: Other
+  - type: grid
+    columns: 2
+    square: false
+    grid_options:
+      columns: full
+    cards:
+    - type: tile
+      entity: sensor.fleet_api_usage_estimated_cost_today
+      name: Cost today
+    - type: tile
+      entity: sensor.fleet_api_usage_estimated_cost_this_month
+      name: Cost this month
+    - type: tile
+      entity: sensor.fleet_api_usage_estimated_cost_this_month_after_discount
+      name: Month after $10 credit
+    - type: tile
+      entity: sensor.fleet_api_usage_wake_calls_today
+      name: Wakes today

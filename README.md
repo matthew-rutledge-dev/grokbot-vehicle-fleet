@@ -366,6 +366,14 @@ series:
         .map((s) => [new Date(s.started).getTime(), s.energy_kwh]);
 ```
 
+### Glass dashboard (optional look)
+
+[docs/examples/dashboard-glass.yaml](docs/examples/dashboard-glass.yaml) is a fuller Tesla view in a dark, frosted-glass style, and [docs/examples/themes/vehicle_fleet_glass.yaml](docs/examples/themes/vehicle_fleet_glass.yaml) is the matching theme. Both use core Home Assistant features only: no HACS card and no card-mod. Replace `example_car` with your car's device name, save the theme in your `themes/` folder, reload themes and select it. The theme is dark mode only.
+
+![Static mock of the glass dashboard with placeholder data](docs/examples/dashboard-glass-preview.png)
+
+The picture is a mock with placeholder data, not a Home Assistant screenshot.
+
 ## Roadmap
 
 - Home Assistant integration: energy-site entities, navigation, more command entities, and a Marketplace release. See `BACKLOG.md`.
