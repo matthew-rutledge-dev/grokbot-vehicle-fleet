@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Docs and examples only. No integration or MCP code changes, no new entities, no commands, no wakes.
+
+- **Glass dashboard example.** `docs/examples/dashboard-glass.yaml` is a Tesla view in a dark, frosted-glass style, built from core Home Assistant cards only (no HACS card needed): status gauge, charging, a "Recent charge sessions" bar list from `sensor.<car>_last_charge_session`, Wall Connector, location and trip, climate and seats, doors and tires, controls, and API usage. Placeholder entity ids (`example_car`). Command tiles keep their confirmation; tiles for entities that may not exist are hidden by `visibility`, and buttons only when `unavailable`.
+- **Theme.** `docs/examples/themes/vehicle_fleet_glass.yaml` (dark mode) sets the card, background, header and sidebar variables, including `ha-card-backdrop-filter`. Dialogs keep an opaque background.
+- **Preview.** `docs/examples/dashboard-glass-preview.png` is a static mock with placeholder data, not a Home Assistant screenshot.
+- **Test.** `tests/ha/test_example_dashboard.py` checks that the example parses, uses placeholder ids only, never carries a full VIN, and that the theme keeps an opaque dialog background.
+
 ## 0.9.9
 
 Follow-ups to the 0.9.8 charging-history review. No new entities, no command tools, no wakes.

@@ -1,0 +1,66 @@
+# "Vehicle Fleet Glass": a dark, frosted-glass theme for Home Assistant.
+# Core theme variables only, so no HACS card or card-mod is needed.
+#
+# Install: save as <config>/themes/vehicle_fleet_glass.yaml, make sure
+# configuration.yaml has
+#   frontend:
+#     themes: !include_dir_merge_named themes
+# then Developer tools > YAML > "Frontend: Reload themes" and pick the theme in
+# your profile (or per dashboard with the theme: option on the view).
+#
+# Dark mode only. In light mode Home Assistant keeps its default look.
+# The frosted look needs something behind the cards, which is why the theme
+# sets a dashboard background (lovelace-background). Backdrop blur is not
+# drawn by every browser or by the companion app on very old devices; the
+# cards then fall back to plain translucent panels.
+Vehicle Fleet Glass:
+  # Shared by both modes
+  ha-card-border-radius: 20px
+  ha-card-border-width: 1px
+  ha-card-header-font-size: 17px
+
+  modes:
+    dark:
+      # Palette
+      primary-color: "#5ac8fa"
+      accent-color: "#7dd3fc"
+      primary-background-color: "#080c18"
+      secondary-background-color: "#0d1324"
+      primary-text-color: "#eef2ff"
+      secondary-text-color: "rgba(238, 242, 255, 0.62)"
+      disabled-text-color: "rgba(238, 242, 255, 0.35)"
+      divider-color: "rgba(255, 255, 255, 0.09)"
+      state-icon-color: "#8ecbf0"
+      state-icon-active-color: "#5ac8fa"
+      success-color: "#5eead4"
+      warning-color: "#fbbf24"
+      error-color: "#fb7185"
+      info-color: "#7dd3fc"
+
+      # Dashboard background: deep navy with two soft glows for the glass to blur
+      lovelace-background: >-
+        radial-gradient(1100px 650px at 8% -8%, rgba(90, 200, 250, 0.20), transparent 60%),
+        radial-gradient(900px 600px at 100% 4%, rgba(139, 92, 246, 0.18), transparent 58%),
+        radial-gradient(800px 500px at 50% 110%, rgba(45, 212, 191, 0.10), transparent 60%),
+        linear-gradient(160deg, #080c18 0%, #0c1222 55%, #080b15 100%)
+
+      # Glass cards
+      ha-card-background: "rgba(255, 255, 255, 0.055)"
+      ha-card-border-color: "rgba(255, 255, 255, 0.11)"
+      ha-card-backdrop-filter: "blur(18px) saturate(140%)"
+      ha-card-box-shadow: "0 8px 32px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06)"
+
+      # Opaque surfaces: dialogs, menus and pickers must stay readable
+      card-background-color: "#141b2f"
+      ha-dialog-surface-background: "#141b2f"
+      mdc-theme-surface: "#141b2f"
+
+      # Header and sidebar
+      app-header-background-color: "rgba(8, 12, 24, 0.55)"
+      app-header-text-color: "#eef2ff"
+      sidebar-background-color: "rgba(8, 12, 24, 0.72)"
+      sidebar-text-color: "rgba(238, 242, 255, 0.72)"
+      sidebar-icon-color: "rgba(238, 242, 255, 0.55)"
+      sidebar-selected-background-color: "rgba(90, 200, 250, 0.14)"
+      sidebar-selected-icon-color: "#5ac8fa"
+      sidebar-selected-text-color: "#eef2ff"
