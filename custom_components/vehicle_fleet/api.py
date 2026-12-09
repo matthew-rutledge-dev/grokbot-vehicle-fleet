@@ -232,6 +232,46 @@ class FleetClient:
             return body["response"]
         return body
 
+    async def _get_envelope(self, url: str, category: str) -> tuple[int, Any]:
+        """GET returning ``(HTTP status, body)`` without unwrapping ``response``.
+
+        Same status mapping as ``_request``. Used where the caller wants to look at
+        the whole answer, for example to recognise a shape that differs from the
+        documented one.
+        """
+        token = await self._token()
+        kwargs: dict[str, Any] = {
+            "headers": {"Authorization": f"Bearer {token}"},
+            "timeout": aiohttp.ClientTimeout(total=HTTP_TIMEOUT.total_seconds()),
+        }
+        counted = False
+        try:
+            async with self._session.request("GET", url, **kwargs) as resp:
+                self._count(category, resp.status)
+                counted = True
+                try:
+                    body = await resp.json(content_type=None)
+                except (ValueError, aiohttp.ContentTypeError):
+                    body = None
+                status = resp.status
+                retry_after = resp.headers.get("Retry-After")
+        except (aiohttp.ClientError, TimeoutError) as err:
+            if not counted:
+                self._count(category, None)
+            raise FleetError("network", f"request failed: {type(err).__name__}") from err
+        if status == 401:
+            raise FleetAuthError("unauthorized", "token rejected", status)
+        if status == 408:
+            raise FleetVehicleOffline("vehicle_offline", "vehicle is offline or asleep", status)
+        if status == 429:
+            raise FleetRateLimited("rate limited", parse_retry_after(retry_after))
+        if status >= 400:
+            msg = ""
+            if isinstance(body, dict):
+                msg = str(body.get("error") or body.get("error_description") or "")
+            raise FleetError("http_error", f"HTTP {status} {msg}".strip(), status)
+        return status, body
+
     # Reads -----------------------------------------------------------------
 
     async def vehicles(self) -> list[dict[str, Any]]:
@@ -301,12 +341,16 @@ class FleetClient:
         )
         return res if isinstance(res, dict) else {}
 
-    async def charging_history(self, vin: str, page_size: int) -> list[Any]:
+    async def charging_history(self, vin: str, page_size: int) -> Any:
         """GET dx/charging/history for one VIN, newest first (billed as data).
 
         Account-level cloud read: no car is contacted and nothing wakes. Needs the
         ``vehicle_charging_cmds`` scope. 403 = scope missing, 404 = no history,
         412 = not supported (all arrive as ``FleetError`` with that status).
+
+        Returns the whole decoded JSON body (the documented answer is
+        ``{"response": {"data": [...]}}``); ``extract_history_records`` in
+        ``charging_history.py`` finds the list of sessions in it.
         """
         q = urlencode(
             {
@@ -317,17 +361,10 @@ class FleetClient:
                 "sortOrder": "DESC",
             }
         )
-        res = await self._request(
-            "GET", f"{self.base_url}/api/1/dx/charging/history?{q}", CATEGORY_DATA
+        _status, body = await self._get_envelope(
+            f"{self.base_url}/api/1/dx/charging/history?{q}", CATEGORY_DATA
         )
-        if isinstance(res, list):
-            return res
-        if isinstance(res, dict):
-            for key in ("data", "records", "charging_history", "items"):
-                inner = res.get(key)
-                if isinstance(inner, list):
-                    return inner
-        return []
+        return body
 
     # Writes (user-pressed entities only) ------------------------------------
 

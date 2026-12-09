@@ -318,25 +318,25 @@ Setup, cost estimate and entity list: [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTA
 
 ### Charging history card
 
-With the **Read charging history** option on (the default), Tesla's own charging history is read once a day and once after the car unplugs (never per card view, never waking the car) into `sensor.<car>_last_charge_session`. The sensor's `sessions` attribute holds up to 20 recent sessions for a chart. This example uses the HACS card `apexcharts-card` for the chart and a core tile whose tap opens the sensor's details pop-up (all attributes, including the session list); replace `example_car` with your car's device name:
+With the **Read charging history** option on (the default), Tesla's own charging history is read once a day and once after the car unplugs (never per card view, never waking the car) into `sensor.<car>_last_charge_session`. The sensor's `sessions` attribute holds up to 20 recent sessions, newest first. Replace `example_car` with your car's device name.
+
+Built-in cards only. A Markdown card draws one bar per session (the bar is scaled to the largest session shown), and a core tile whose tap opens the sensor's details pop-up (all attributes, including the session list):
 
 ```yaml
 type: vertical-stack
 cards:
-  - type: custom:apexcharts-card
-    header:
-      show: true
-      title: Recent charge sessions (kWh)
-    graph_span: 30d
-    series:
-      - entity: sensor.example_car_last_charge_session
-        name: Energy
-        type: column
-        data_generator: |
-          return entity.attributes.sessions
-            .slice()
-            .reverse()
-            .map((s) => [new Date(s.started).getTime(), s.energy_kwh]);
+  - type: markdown
+    title: Recent charge sessions
+    content: >-
+      {% set sessions = (state_attr('sensor.example_car_last_charge_session', 'sessions') or [])[:8] %}
+      {% set values = sessions | map(attribute='energy_kwh') | reject('none') | list %}
+      {% set top = values | max if values else 0 %}
+      {% for s in sessions %}
+      {%- set kwh = s.energy_kwh or 0 -%}
+      {%- set filled = ((kwh / top * 12) | round(0, 'floor') | int) if top > 0 else 0 -%}
+      {{ as_timestamp(s.started) | timestamp_custom('%b %d') }}: {{ '█' * filled }}{{ '░' * (12 - filled) }} {{ kwh }} kWh{% if s.cost is not none %}, {{ s.cost }} {{ s.currency }}{% endif %}
+
+      {% endfor %}
   - type: tile
     entity: sensor.example_car_last_charge_session
     name: Last charge session
@@ -345,16 +345,25 @@ cards:
       action: more-info
 ```
 
-No custom card? This core-only Markdown card lists the same sessions:
+Note: the built-in `history-graph` and `statistics-graph` cards plot a sensor's state over time. The state of `sensor.<car>_last_charge_session` is only the newest session's energy, so they show how that value changed from read to read, not one bar per session. Use the Markdown card above for one bar per session.
+
+If you already use the HACS card `apexcharts-card`, it can draw a column chart from the same list:
 
 ```yaml
-type: markdown
-title: Recent charge sessions
-content: >-
-  {% for s in (state_attr('sensor.example_car_last_charge_session', 'sessions') or [])[:8] %}
-  {{ as_timestamp(s.started) | timestamp_custom('%b %d') }}: {{ s.energy_kwh }} kWh{% if s.cost is not none %}, {{ s.cost }} {{ s.currency }}{% endif %}
-
-  {% endfor %}
+type: custom:apexcharts-card
+header:
+  show: true
+  title: Recent charge sessions (kWh)
+graph_span: 30d
+series:
+  - entity: sensor.example_car_last_charge_session
+    name: Energy
+    type: column
+    data_generator: |
+      return entity.attributes.sessions
+        .slice()
+        .reverse()
+        .map((s) => [new Date(s.started).getTime(), s.energy_kwh]);
 ```
 
 ## Roadmap

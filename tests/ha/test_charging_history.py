@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import aiohttp
 import asyncio
+import logging
 
 from yarl import URL
 
@@ -26,6 +28,9 @@ from custom_components.vehicle_fleet.charging_history import (
     clamp_wait,
     shape_session,
     shape_sessions,
+    extract_history_records,
+    sanitise_reason,
+    MAX_REASON,
 )
 from custom_components.vehicle_fleet.const import DOMAIN, EVENT_WALL_CONNECTOR_SESSION
 from custom_components.vehicle_fleet.sensor import LastChargeSessionSensor
@@ -369,7 +374,7 @@ async def test_403_turns_the_feature_off(
     assert len(history_calls(aioclient_mock)) == 1
     assert hass.states.get(LAST).state == STATE_UNAVAILABLE
     assert hass.states.get(UPDATED).state == STATE_UNAVAILABLE
-    assert caplog.text.count("Charging history was refused (HTTP 403)") == 1
+    assert caplog.text.count("Charging history was refused (HTTP 403") == 1
     # The rest of the integration keeps working.
     assert hass.states.get("sensor.example_car_vehicle_state").state == "asleep"
     await tick(hass, freezer, 72)
@@ -702,3 +707,166 @@ def test_parse_retry_after_leading_zeros_do_not_make_a_value_long() -> None:
     assert parse_retry_after("0" * 5000 + "5") == 5
     assert parse_retry_after("0" * 10 + "999999999") == 999999999  # 9 significant digits
     assert parse_retry_after("0" * 10 + "1000000000") == 24 * 3600  # 10 significant digits
+
+
+# Failed-read diagnostics and tolerant parsing (0.9.6) ------------------------
+
+
+def test_sanitise_reason_removes_urls_vins_and_tokens() -> None:
+    text = sanitise_reason(
+        "GET https://fleet.example.com/api/1/dx/charging/history?vin=5YJ000000EXAMPLE1 "
+        "failed for 5YJ000000EXAMPLE1 with Bearer abc.def.ghi"
+    )
+    assert "https://" not in text
+    assert "5YJ000000EXAMPLE1" not in text
+    assert "abc.def.ghi" not in text
+    assert "<url>" in text and "<vin>" in text and "<redacted>" in text
+    assert len(sanitise_reason("x" * 1000)) <= MAX_REASON
+
+
+def test_extract_history_records_shapes() -> None:
+    """The documented shape and the likely variants; unknown shapes are reported, not guessed."""
+    rec = record(5)
+    cases = [
+        ({"response": {"data": [rec]}}, 1),
+        ({"response": [rec]}, 1),
+        ({"data": [rec]}, 1),
+        ([rec], 1),
+        ({"response": {"records": [rec]}}, 1),
+        ({"response": {"chargingHistory": [rec]}}, 1),
+        ({"response": {"data": []}}, 0),
+        ({"response": {}}, 0),
+    ]
+    for body, count in cases:
+        records, _shape = extract_history_records(body)
+        assert records is not None and len(records) == count, body
+    records, shape = extract_history_records({"response": {"unexpected": {"a": 1}, "other": {"b": 2}}})
+    assert records is None
+    assert "unexpected" in shape and "other" in shape
+    # The shape names keys and types only, never values.
+    records, shape = extract_history_records({"secretValueHolder": "TOPSECRET", "x": {"y": 1}, "z": {"q": 2}})
+    assert "TOPSECRET" not in shape
+
+
+def test_shape_session_accepts_snake_case_fields() -> None:
+    snake = {
+        "session_id": 77,
+        "site_location_name": "Example City - Example Way",
+        "charge_start_date_time": "2026-11-05T10:00:00-05:00",
+        "charge_stop_date_time": "2026-11-05T10:30:00-05:00",
+        "fees": [
+            {"fee_type": "CHARGING", "currency_code": "USD", "uom": "kwh", "usage_base": 12.5, "total_due": 5.0}
+        ],
+    }
+    s = shape_session(snake, location=True)
+    assert s is not None
+    assert s["session_id"] == 77
+    assert s["started"] == "2026-11-05T15:00:00+00:00"
+    assert s["energy_kwh"] == 12.5
+    assert s["cost"] == 5.0 and s["currency"] == "USD"
+    assert s["location"] == "Example City - Example Way"
+
+
+async def test_failed_read_logs_a_warning_and_exposes_last_error(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog
+) -> None:
+    """A 500 is status error, logged as a warning with the status, and shown as last_error."""
+    caplog.set_level(logging.WARNING, logger="custom_components.vehicle_fleet")
+    mock_fleet(aioclient_mock, "asleep", history_status=500)
+    await setup_entry(hass, make_entry())
+    state = hass.states.get(LAST)
+    assert state.attributes["status"] == "error"
+    assert state.attributes["session_count"] == 0
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["status"] == "error"
+    assert "HTTP 500" in updated.attributes["last_error"]
+    assert "FleetError" in updated.attributes["last_error"]
+    assert dt_util.parse_datetime(updated.attributes["last_error_at"]) is not None
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING and "Charging history" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "HTTP 500" in warnings[0].getMessage()
+
+
+async def test_network_failure_is_reported(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog
+) -> None:
+    """No response at all (connection error or timeout): status error with the exception class."""
+    caplog.set_level(logging.WARNING, logger="custom_components.vehicle_fleet")
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=aiohttp.ClientConnectionError("boom"))
+    await setup_entry(hass, make_entry())
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["status"] == "error"
+    assert "ClientConnectionError" in updated.attributes["last_error"]
+    assert any("Charging history read failed" in r.getMessage() for r in caplog.records)
+
+
+async def test_rate_limited_read_is_logged_and_reported(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog
+) -> None:
+    """A 429 is a failed read too: warning, status rate_limited, last_error set."""
+    caplog.set_level(logging.WARNING, logger="custom_components.vehicle_fleet")
+    mock_fleet(aioclient_mock, "asleep", history_status=429)
+    await setup_entry(hass, make_entry())
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["status"] == "rate_limited"
+    assert "429" in updated.attributes["last_error"]
+    assert any("Charging history read failed" in r.getMessage() for r in caplog.records)
+
+
+async def test_unrecognised_shape_is_an_error_not_no_data(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog
+) -> None:
+    """A 200 whose body has no list of sessions is reported as an unrecognised shape."""
+    caplog.set_level(logging.WARNING, logger="custom_components.vehicle_fleet")
+    aioclient_mock_body = {"response": {"mystery": {"a": 1}, "another": {"b": 2}}}
+
+    async def odd(_method, _url, _data):
+        return AiohttpClientMockResponse("get", URL(HISTORY_URL), json=aioclient_mock_body)
+
+    mock_fleet(aioclient_mock, "asleep", history_side_effect=odd)
+    await setup_entry(hass, make_entry())
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["status"] == "error"
+    assert updated.attributes["last_error"].startswith("unrecognised response shape")
+    assert "mystery" in updated.attributes["last_error"]
+    assert any("unrecognised shape" in r.getMessage() for r in caplog.records)
+
+
+async def test_sessions_with_unreadable_fields_are_reported(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog
+) -> None:
+    """Sessions came back but none has a start time we know: say so instead of showing nothing."""
+    caplog.set_level(logging.WARNING, logger="custom_components.vehicle_fleet")
+    mock_fleet(aioclient_mock, "asleep", history=[{"weirdStart": "2026-11-05T10:00:00Z", "kwh": 3}])
+    await setup_entry(hass, make_entry())
+    updated = hass.states.get(UPDATED)
+    assert updated.attributes["status"] == "error"
+    assert "readable start time" in updated.attributes["last_error"]
+    assert hass.states.get(LAST).attributes["session_count"] == 0
+
+
+async def test_documented_shape_still_works_and_clears_last_error(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The documented {"response": {"data": [...]}} shape parses; a later success clears last_error."""
+    mock_fleet(aioclient_mock, "asleep", history=[record(5)])
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    history = entry.runtime_data.vehicles[0].history
+    assert hass.states.get(UPDATED).attributes["last_error"] is None
+    history.last_error = "old"
+    history.async_set_updated_data(history.data)
+    assert hass.states.get(LAST).state == "40.0"
+
+
+async def test_last_error_survives_a_restart(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The reason of the last failed read is saved, so it can be read after a restart."""
+    mock_fleet(aioclient_mock, "asleep", history_status=500)
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    assert "HTTP 500" in hass.states.get(UPDATED).attributes["last_error"]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert "HTTP 500" in hass.states.get(UPDATED).attributes["last_error"]
