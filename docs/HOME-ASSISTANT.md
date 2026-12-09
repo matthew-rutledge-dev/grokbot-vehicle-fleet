@@ -4,7 +4,11 @@ A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Displ
 
 Status: first version, not yet released or field-tested. Read-only by default.
 
+> **Disclaimer:** Vehicle Fleet is an unofficial community integration. It is not made, approved, sponsored or endorsed by Tesla, Inc., and it is not affiliated with Tesla in any way. "Tesla" is a trademark of Tesla, Inc. and is used here only to say which vehicles the integration works with.
+
 ## Install
+
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=matthew-rutledge-dev&repository=grokbot-vehicle-fleet&category=integration)
 
 - **HACS (custom repository):** add this repository as a custom repository of type *Integration*, install **Vehicle Fleet**, restart Home Assistant.
 - **Manual:** copy `custom_components/vehicle_fleet/` into your Home Assistant `config/custom_components/`, restart.
