@@ -1410,7 +1410,15 @@ def test_cut_text_placeholder_at_start_longer_than_limit() -> None:
     # no ellipsis: keep the plain cut instead of returning ""
     assert cut_text("<redacted>tail", 4) == "<red"
     assert cut_text("<vin>tail", 3) == "<vi"
-    # with ellipsis: just the ellipsis
-    assert cut_text("<redacted>tail", 4, "\u2026") == "\u2026"
+    # with ellipsis: the plain cut plus the ellipsis, never just the ellipsis
+    assert cut_text("<redacted>tail", 4, "\u2026") == "<re\u2026"
+    for placeholder in ("<vin>", "<url>", "<redacted>"):
+        text = placeholder + "tail"
+        for limit in range(2, len(placeholder) + 1):
+            out = cut_text(text, limit, "\u2026")
+            assert out == text[: limit - 1] + "\u2026", (placeholder, limit, out)
+            assert out != "\u2026" and len(out) == limit
+    # room for the ellipsis only: nothing can go before it
+    assert cut_text("<vin>tail", 1, "\u2026") == "\u2026"
     # a placeholder later in the text still backs up to before it
     assert cut_text("ab<vin>tail", 4) == "ab"
