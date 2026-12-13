@@ -112,15 +112,23 @@ def _png_text_and_metadata(data: bytes) -> str:
     return "\n".join(p.decode("utf-8", "replace") for p in parts)
 
 
-def _gate_terms() -> list[str]:
-    """Optional private terms from the PUBLIC_GATE_TERMS env var (comma-separated).
+def _parse_gate_terms(raw: str) -> list[str]:
+    """Split a term list on commas and newlines, strip whitespace, drop empty entries."""
+    import re
 
-    The list is deliberately not stored in the repository. When the variable is
-    unset the term check is skipped.
+    return [t.strip() for t in re.split(r"[,\r\n]", raw) if t.strip()]
+
+
+def _gate_terms() -> list[str]:
+    """Optional private terms from the PUBLIC_GATE_TERMS env var.
+
+    Terms are separated by commas or newlines. The list is deliberately not
+    stored in the repository. When the variable is unset or empty the term check
+    is skipped.
     """
     import os
 
-    return [t.strip() for t in os.environ.get("PUBLIC_GATE_TERMS", "").split(",") if t.strip()]
+    return _parse_gate_terms(os.environ.get("PUBLIC_GATE_TERMS", ""))
 
 
 def _found_terms(text: str, terms: list[str]) -> list[int]:
@@ -252,3 +260,37 @@ async def test_map_links_are_left_out_without_valid_coordinates(hass: HomeAssist
         assert "Google Maps" not in out, attrs
         assert "Waze" not in out and "Apple Maps" not in out, attrs
         assert "0.0,0.0" not in out and "query=0" not in out, attrs
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("", []),
+        ("   ", []),
+        (",,\n , \n", []),
+        ("example-brand,host.example.com", ["example-brand", "host.example.com"]),
+        (" example-brand , host.example.com ,", ["example-brand", "host.example.com"]),
+        ("example-brand\nhost.example.com\n", ["example-brand", "host.example.com"]),
+        ("example-brand\r\nhost.example.com", ["example-brand", "host.example.com"]),
+        (
+            "example-brand,\n host.example.com \n,dummy-term,,",
+            ["example-brand", "host.example.com", "dummy-term"],
+        ),
+    ],
+)
+def test_gate_terms_split_on_commas_and_newlines(raw: str, expected: list[str]) -> None:
+    assert _parse_gate_terms(raw) == expected
+
+
+@pytest.mark.parametrize("raw", [None, "", " \n , "])
+def test_gate_terms_unset_or_empty_means_no_terms(monkeypatch: pytest.MonkeyPatch, raw: str | None) -> None:
+    if raw is None:
+        monkeypatch.delenv("PUBLIC_GATE_TERMS", raising=False)
+    else:
+        monkeypatch.setenv("PUBLIC_GATE_TERMS", raw)
+    assert _gate_terms() == []
+
+
+def test_gate_terms_read_mixed_separators_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PUBLIC_GATE_TERMS", "example-brand\n host.example.com ,dummy-term")
+    assert _gate_terms() == ["example-brand", "host.example.com", "dummy-term"]

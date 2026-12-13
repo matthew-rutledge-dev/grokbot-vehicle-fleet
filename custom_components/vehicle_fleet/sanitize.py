@@ -74,7 +74,8 @@ def cut_text(text: str, limit: int, ellipsis: str = "") -> str:
     When the text starts with a placeholder that is longer than the room left,
     backing up would leave nothing. Then the plain cut is kept instead (the
     placeholder is cut, but it holds no private data), so the result is not empty
-    unless ``limit`` is 0.
+    unless ``limit`` is 0, and is never only the ellipsis when there is room for
+    at least one character before it.
     """
     if len(text) <= limit:
         return text
@@ -84,7 +85,7 @@ def cut_text(text: str, limit: int, ellipsis: str = "") -> str:
         if match.start() < keep < match.end():
             keep = match.start()
             break
-    if keep == 0 and plain > 0 and not ellipsis:
+    if keep == 0 and plain > 0:
         keep = plain
     return text[:keep] + ellipsis
 
