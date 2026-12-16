@@ -1420,5 +1420,7 @@ def test_cut_text_placeholder_at_start_longer_than_limit() -> None:
             assert out != "\u2026" and len(out) == limit
     # room for the ellipsis only: nothing can go before it
     assert cut_text("<vin>tail", 1, "\u2026") == "\u2026"
+    # limit 0 with an ellipsis also returns a bare ellipsis (longer than the limit)
+    assert cut_text("<vin>tail", 0, "\u2026") == "\u2026"
     # a placeholder later in the text still backs up to before it
     assert cut_text("ab<vin>tail", 4) == "ab"

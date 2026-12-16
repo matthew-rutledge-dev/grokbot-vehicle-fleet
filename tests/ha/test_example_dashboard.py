@@ -262,6 +262,8 @@ async def test_map_links_are_left_out_without_valid_coordinates(hass: HomeAssist
         assert "0.0,0.0" not in out and "query=0" not in out, attrs
 
 
+# Parser tests: use dummy values only. Their == asserts would print the parsed
+# list on failure, so they must never read the real PUBLIC_GATE_TERMS value.
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
