@@ -55,6 +55,7 @@ from .const import (
     MIN_SCAN_INTERVAL_MIN,
     REGION_AUTO,
     REGION_BASE_URLS,
+    REGION_CHOICES,
 )
 
 DEFAULT_OPTIONS: dict[str, Any] = {
@@ -115,7 +116,7 @@ class OAuth2FlowHandler(
         self._abort_if_unique_id_configured()
         self._data = data
         hint = str(claims.get("ou_code", "")).lower()
-        self._region_hint = hint if hint in REGION_BASE_URLS else REGION_AUTO
+        self._region_hint = hint if hint in REGION_CHOICES else REGION_AUTO
         return await self.async_step_region()
 
     async def async_step_region(
@@ -150,7 +151,7 @@ class OAuth2FlowHandler(
                     data={**self._data, CONF_REGION: region, CONF_BASE_URL: base_url},
                     options=dict(DEFAULT_OPTIONS),
                 )
-        options = [REGION_AUTO, *REGION_BASE_URLS]
+        options = [REGION_AUTO, *REGION_CHOICES]
         return self.async_show_form(
             step_id="region",
             data_schema=vol.Schema(

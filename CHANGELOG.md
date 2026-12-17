@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.12
+
+Fixes from the custom-repository review. No new entities, no command tools, no wakes.
+
+Home Assistant:
+- **Rejected token while listing energy sites starts reauth.** If `/api/1/products` answered 401 during setup, the auth error was raised unhandled and setup failed without a reauth flow. It now raises `ConfigEntryAuthFailed`, the same as the other auth errors in setup, so Home Assistant starts reauth.
+- **China is no longer offered in the region step.** Sign-in always uses the global Tesla auth hosts, and China signs in on its own hosts, while the region is picked only after sign-in. The choices are now Auto-detect, North America and Europe. The China base URL stays known, so an entry saved earlier with it still loads.
+- **Docs.** The install sections say plainly that Vehicle Fleet is installed through HACS as a custom repository and is not in the default HACS store, and describe how to add it.
+
 ## 0.9.11
 
 Review follow-ups. No new entities, no command tools, no wakes.

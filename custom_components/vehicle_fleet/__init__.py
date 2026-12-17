@@ -322,8 +322,10 @@ async def _async_setup_energy_sites(
     """
     try:
         products = await client.products()
-    except FleetAuthError:
-        raise
+    except FleetAuthError as err:
+        # A rejected token is an auth failure for the entry, so Home Assistant
+        # starts its reauth flow instead of failing setup with an unhandled error.
+        raise ConfigEntryAuthFailed("token rejected") from err
     except FleetError as err:
         if is_missing_energy_access(err):
             LOGGER.warning(

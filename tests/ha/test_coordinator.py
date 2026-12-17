@@ -203,3 +203,28 @@ async def test_401_starts_reauth(
     assert entry.state is ConfigEntryState.SETUP_ERROR
     flows = hass.config_entries.flow.async_progress()
     assert any(f["context"]["source"] == "reauth" for f in flows)
+
+
+async def test_products_401_at_setup_starts_reauth(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A rejected token while listing energy sites (/products) starts reauth."""
+    from homeassistant.config_entries import ConfigEntryState
+
+    mock_fleet(aioclient_mock, "asleep")
+    aioclient_mock.clear_requests()
+    from .conftest import HISTORY_URL, LIST_URL, VEHICLE_DATA_CACHED_URL, VEHICLE_URL, product
+
+    aioclient_mock.get(LIST_URL, json={"response": [product("asleep")]})
+    aioclient_mock.get(VEHICLE_URL, json={"response": product("asleep")})
+    aioclient_mock.get(VEHICLE_DATA_CACHED_URL, status=404, json={"error": "no cached data"})
+    aioclient_mock.get(HISTORY_URL, status=404, json={"error": "no history"})
+    aioclient_mock.get(PRODUCTS_URL, status=401)
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(calls_to(aioclient_mock, "/products")) == 1
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress()
+    assert any(f["context"]["source"] == "reauth" for f in flows)
