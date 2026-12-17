@@ -35,6 +35,10 @@ REGION_BASE_URLS: Final[dict[str, str]] = {
     "eu": "https://fleet-api.prd.eu.vn.cloud.tesla.com",
     "cn": "https://fleet-api.prd.cn.vn.cloud.tesla.cn",
 }
+# Regions offered in the setup flow. China is not offered: it signs in on its own
+# hosts (auth.tesla.cn), while sign-in here always uses the global hosts above, and
+# the region is picked only after sign-in. A saved China base URL still loads.
+REGION_CHOICES: Final = ("na", "eu")
 REGION_AUTO: Final = "auto"
 # Regions probed for /api/1/users/region when the region is "auto" (same as Node).
 AUTO_DETECT_REGIONS: Final = ("na", "eu")

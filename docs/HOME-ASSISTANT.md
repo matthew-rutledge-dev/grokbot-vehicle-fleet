@@ -1,4 +1,4 @@
-# Home Assistant integration: `vehicle_fleet` (0.9.11)
+# Home Assistant integration: `vehicle_fleet` (0.9.12)
 
 A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Display name: **Vehicle Fleet**. Works with Tesla vehicles through the official Fleet API, using your own developer application. It is a separate Python package and shares no runtime code with the Node MCP server in `mcp/vehicle-fleet/`; the two share only the version number.
 
@@ -10,7 +10,7 @@ Read-only by default.
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=matthew-rutledge-dev&repository=grokbot-vehicle-fleet&category=integration)
 
-- **HACS (custom repository):** add this repository as a custom repository of type *Integration*, install **Vehicle Fleet**, restart Home Assistant.
+- **HACS (custom repository):** Vehicle Fleet is not in the default HACS store. In HACS, open the menu (three dots) → *Custom repositories*, add this repository with type *Integration*, then install **Vehicle Fleet** and restart Home Assistant. The badge above opens the custom-repository dialog for this repository.
 - **Manual:** copy `custom_components/vehicle_fleet/` into your Home Assistant `config/custom_components/`, restart.
 
 `hacs.json` declares Home Assistant 2025.6 as the minimum; the tests run on the current Home Assistant release only, so older versions are untested.
@@ -30,7 +30,7 @@ You need the same things as the MCP plugin (see the main README, "Before you sta
 1. Settings → Devices & services → Add integration → **Vehicle Fleet**.
 2. Enter your application's client ID and client secret (stored by Home Assistant's *Application credentials*).
 3. Sign in and approve the scopes (including `energy_device_data`, for Wall Connector live status). Home Assistant stores the refresh token and refreshes the access token itself. If you installed this integration before 0.8.8, sign in again once so the new scope is granted; the Fleet API application at developer.tesla.com must also have the Energy Product Information scope enabled.
-4. Pick the region, or **Auto-detect** (asks `/api/1/users/region` on the North America then Europe endpoint, the same as the MCP server; a reply is used only if it is a Fleet API host).
+4. Pick the region (North America or Europe), or **Auto-detect** (asks `/api/1/users/region` on the North America then Europe endpoint, the same as the MCP server; a reply is used only if it is a Fleet API host). China is not offered: sign-in always uses the global Tesla auth hosts, and the region is picked only after sign-in. An entry saved earlier with the China base URL keeps working.
 5. Optional: add a dashboard. The integration does not create one. Copy [examples/dashboard.yaml](examples/dashboard.yaml) (plain look), or [examples/dashboard-glass.yaml](examples/dashboard-glass.yaml) with the theme [examples/themes/vehicle_fleet_glass.yaml](examples/themes/vehicle_fleet_glass.yaml) (dark glass look, core cards only), into a dashboard's raw configuration and replace `example_car` with your car's device name. For the theme, save it in your `themes/` folder, reload themes (Developer tools → YAML → Reload themes, or the `frontend.reload_themes` action) and select it on the view.
 
 ## How polling works (no wake, no billed reads while asleep)

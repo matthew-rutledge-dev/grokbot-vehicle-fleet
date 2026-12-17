@@ -20,7 +20,7 @@ from custom_components.vehicle_fleet.const import (
     TOKEN_URL,
 )
 
-from .conftest import BASE, LIST_URL, PROXY, make_entry, product
+from .conftest import BASE, LIST_URL, PROXY, VIN, make_entry, product
 
 REDIRECT = "https://example.com/auth/external/callback"
 
@@ -192,3 +192,44 @@ async def test_options_interval_minimum(hass: HomeAssistant) -> None:
             result["flow_id"],
             {"scan_interval_minutes": 1, "location": True, "commands_enabled": False},
         )
+
+
+@pytest.mark.usefixtures("current_request_with_host", "credential")
+async def test_region_step_offers_only_global_auth_regions(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """China is not offered: sign-in uses the global auth hosts."""
+    from custom_components.vehicle_fleet.const import REGION_CHOICES
+
+    assert REGION_CHOICES == ("na", "eu")
+    result = await _oauth(hass, hass_client_no_auth, aioclient_mock)
+    assert result["step_id"] == "region"
+    schema = result["data_schema"].schema
+    selector = next(v for k, v in schema.items() if str(k) == "region")
+    assert list(selector.config["options"]) == ["auto", "na", "eu"]
+    with pytest.raises(InvalidData):
+        await hass.config_entries.flow.async_configure(result["flow_id"], {"region": "cn"})
+
+
+async def test_saved_china_base_url_still_loads(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """An entry saved earlier with the China base URL still sets up."""
+    from homeassistant.config_entries import ConfigEntryState
+
+    cn = REGION_BASE_URLS["cn"]
+    aioclient_mock.get(f"{cn}/api/1/vehicles", json={"response": [product()]})
+    aioclient_mock.get(f"{cn}/api/1/products", json={"response": [product()]})
+    aioclient_mock.get(f"{cn}/api/1/vehicles/{VIN}", json={"response": product()})
+    aioclient_mock.get(f"{cn}/api/1/dx/charging/history", status=404, json={"error": "none"})
+    aioclient_mock.get(
+        f"{cn}/api/1/vehicles/{VIN}/vehicle_data_cached", status=404, json={"error": "none"}
+    )
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "region": "cn", "base_url": cn})
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
