@@ -10,6 +10,9 @@ from __future__ import annotations
 import json
 
 import yaml
+from homeassistant.components.script.config import SCRIPT_ENTITY_SCHEMA
+from homeassistant.helpers.script import async_validate_actions_config
+from homeassistant.helpers.template import Template
 import re
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -29,6 +32,8 @@ DOCS = ROOT / "docs"
 EXAMPLES = DOCS / "examples"
 DASHBOARDS = (EXAMPLES / "dashboard.yaml", EXAMPLES / "dashboard-glass.yaml")
 ASSIST_SCRIPTS = EXAMPLES / "assist-prep-scripts.yaml"
+ASSIST_USER_SCRIPTS = ("vehicle_preheat", "vehicle_max_defrost", "vehicle_cool_down")
+ASSIST_HELPER_SCRIPT = "vehicle_prep_notify_when_ready"
 
 DOMAINS = "sensor|binary_sensor|button|switch|number|select|lock|climate|cover|update|device_tracker|zone"
 ENTITY = re.compile(rf"\b(?:{DOMAINS})\.[a-z0-9_]+\b")
@@ -193,10 +198,51 @@ async def test_assist_prep_scripts_parse_and_only_use_entities_the_integration_c
     data = yaml.safe_load(ASSIST_SCRIPTS.read_text(encoding="utf-8"))
     assert isinstance(data, dict) and set(data) == {"script"}
     scripts = data["script"]
-    assert set(scripts) == {"vehicle_preheat", "vehicle_max_defrost", "vehicle_cool_down"}
+    assert set(scripts) == set(ASSIST_USER_SCRIPTS) | {ASSIST_HELPER_SCRIPT}
+    for name in ASSIST_USER_SCRIPTS:
+        assert scripts[name]["mode"] == "single", name
+    assert scripts[ASSIST_HELPER_SCRIPT]["mode"] == "restart"
     for script in scripts.values():
-        assert script["mode"] == "single"
         assert isinstance(script["sequence"], list) and script["sequence"]
+
+    # Home Assistant's own script schema, including the nested actions.
+    for name, script in scripts.items():
+        SCRIPT_ENTITY_SCHEMA(script)
+        await async_validate_actions_config(hass, script["sequence"])
+
+    # Every template parses.
+    templates = list(_templates(data))
+    assert templates, "no templates found in the Assist prep scripts"
+    for source in templates:
+        Template(source, hass).ensure_valid()
+
+    # The three user-facing scripts do not wait for the cabin themselves. Each
+    # records the cabin temperature, then starts the helper without waiting.
+    for name in ASSIST_USER_SCRIPTS:
+        sequence = scripts[name]["sequence"]
+        assert all(
+            "vehicle_state" in step["wait_template"]
+            for step in _steps(sequence)
+            if "wait_template" in step
+        ), f"{name} still waits for the cabin"
+        assert not any(
+            str(step.get("action", "")).startswith("notify.") for step in _steps(sequence)
+        ), f"{name} still sends the notification itself"
+        assert "sensor.example_car_inside_temperature" in sequence[0]["variables"]["start_temp"], name
+        launch = sequence[-1]
+        assert launch["action"] == "script.turn_on", name
+        assert launch["target"] == {"entity_id": f"script.{ASSIST_HELPER_SCRIPT}"}, name
+        passed = launch["data"]["variables"]
+        assert passed["mode"] in {"preheat", "max_defrost", "cool_down"}, name
+        assert "start_temp" in passed, name
+
+    helper = scripts[ASSIST_HELPER_SCRIPT]["sequence"]
+    assert any(step.get("delay") == "00:00:25" for step in helper), "helper has no settle delay"
+    waits = [step for step in _steps(helper) if "wait_template" in step]
+    assert sorted(step["timeout"] for step in waits) == ["00:15:00", "00:20:00"]
+    assert any(
+        step.get("action") == "notify.mobile_app_example_phone" for step in helper
+    ), "helper does not notify"
 
     created = {canonical(e) for e in await _created_ids(hass, aioclient_mock)}
     ids = _ids(ASSIST_SCRIPTS) - SERVICE_LIKE
@@ -207,6 +253,30 @@ async def test_assist_prep_scripts_parse_and_only_use_entities_the_integration_c
         if group is None or group not in created:
             problems.append(entity_id)
     assert not problems, "ids that the integration does not create: " + ", ".join(problems)
+
+
+def _steps(value: object):
+    """Every mapping inside a script sequence, nested ones included."""
+    if isinstance(value, dict):
+        yield value
+        for item in value.values():
+            yield from _steps(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _steps(item)
+
+
+def _templates(value: object):
+    """Every string that holds a Jinja template."""
+    if isinstance(value, str):
+        if "{{" in value or "{%" in value:
+            yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _templates(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _templates(item)
 
 
 # Service names that look like entity ids, plus the placeholder targets that

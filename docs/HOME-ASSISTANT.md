@@ -216,20 +216,20 @@ Home Assistant Assist (and voice assistants built on it) can control the standar
 
 **Aliases:** give each exposed entity short, natural aliases, for example "car heat", "car climate", "car trunk", "trunk", "driver seat heater" and "steering wheel heat". Assist matches the aliases as well as the entity name.
 
-**Prep scripts:** [examples/assist-prep-scripts.yaml](examples/assist-prep-scripts.yaml) has three scripts you start yourself, by voice or from the dashboard:
+**Prep scripts:** [examples/assist-prep-scripts.yaml](examples/assist-prep-scripts.yaml) has three scripts you start yourself, by voice or from the dashboard, plus one background helper script:
 
 - `script.vehicle_preheat` ("Preheat car"): climate to 70 °F (or a `temperature` you pass), plus the driver seat heater on medium and the steering wheel heater when it is cold outside.
 - `script.vehicle_max_defrost` ("Max defrost car"): max defrost, driver seat heater on medium and steering wheel heater.
 - `script.vehicle_cool_down` ("Cool down car"): climate to 68 °F (or a `temperature` you pass).
 
-If the car is not online, a script presses the Wake button once (a billed wake, only because you asked) and waits up to 35 seconds. Each script then waits for the cabin (up to 20 minutes, or 15 for defrost) and sends a notification when it is ready, or when it stopped early or timed out. The defaults are in °F; the file notes the °C values.
+If the car is not online, a script presses the Wake button once (a billed wake, only because you asked) and waits up to 35 seconds. Each script records the cabin temperature at the start, sends its commands, and then starts `script.vehicle_prep_notify_when_ready` with `script.turn_on`, which does not wait for it. The helper is a background script (`mode: restart`) launched asynchronously, so Assist replies right away instead of waiting for the cabin. It waits in the background (up to 20 minutes, or 15 for defrost) and sends a notification when the cabin is ready, or when the prep stopped early or timed out. Starting a new prep command restarts the helper, so it replaces any earlier wait. The defaults are in °F; the file notes the °C values.
 
 To use them:
 
-1. Copy the three scripts under `script:` into your `scripts.yaml` or the `script:` section of `configuration.yaml`. In the script editor, paste one script's body in YAML mode.
+1. Copy the four scripts under `script:` into your `scripts.yaml` or the `script:` section of `configuration.yaml`. In the script editor, paste one script's body in YAML mode.
 2. Replace `example_car` with your car's device name, and `notify.mobile_app_example_phone` with your notify action. Optionally uncomment the speaker announcement.
 3. Reload scripts (Developer tools → YAML → Scripts).
-4. Expose the three scripts to Assist and add aliases such as "preheat the car", "warm up the car", "defrost the car" and "cool down the car".
+4. Expose only the three user-facing scripts (`script.vehicle_preheat`, `script.vehicle_max_defrost`, `script.vehicle_cool_down`) to Assist and add aliases such as "preheat the car", "warm up the car", "defrost the car" and "cool down the car". Leave `script.vehicle_prep_notify_when_ready` unexposed; the three scripts start it themselves.
 
 These are scripts you start, not automations: they have no triggers and never run on their own.
 
