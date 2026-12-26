@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.13
+
+Trunk and frunk covers for Home Assistant, so Assist and voice can open and close them like a garage door. No command tools changed, no wakes.
+
+Home Assistant:
+- **Covers (commands enabled only).** New `cover` platform with `cover.<car>_trunk` (rear trunk, open and close) and `cover.<car>_frunk` (frunk, open only). Keys, device class and names match core `tesla_fleet`. Both send `actuate_trunk` through the proxy after checking the car is already online. The rear trunk command is a toggle, so open does nothing when the trunk is already open and close does nothing when it is already closed; the frunk's open does nothing when it is already open. An unknown state sends the command, as core does. The platform is not loaded while commands are off.
+- **Examples and docs.** Both example dashboards gained Trunk and Frunk cover tiles, and the docs sync check now reads `cover.` ids. The entity lists mention the new covers.
+
 ## 0.9.12
 
 Fixes from the custom-repository review. No new entities, no command tools, no wakes.

@@ -311,7 +311,7 @@ When an alert needs an action, the agent comes back through this plugin's confir
 - Each poll reads the vehicle summary first (never wakes the car) and makes the billed `vehicle_data` read only when the car is already online. Asleep or offline: no data read; sensors keep their last values and a data-age sensor shows when they were read. Default interval 15 minutes, minimum 5.
 - It never wakes the car on its own; the only wake is a Wake button you press.
 - Location is on by default, with an opt-out in the options.
-- Commands (lock, climate, Sentry, charging, flash, honk, HomeLink, Wake) exist only after you enable them in the options and set your `tesla-http-proxy` URL. No automations, blueprints or geofence actions are shipped; don't wire the command entities into automations.
+- Commands (lock, climate, trunk and frunk, Sentry, charging, flash, honk, HomeLink, Wake) exist only after you enable them in the options and set your `tesla-http-proxy` URL. No automations, blueprints or geofence actions are shipped; don't wire the command entities into automations.
 - Entity keys and units mirror HA core's `tesla_fleet` so entity ids can match; see the migration guide.
 
 Setup, cost estimate and entity list: [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md). Migration: [docs/HA-MIGRATION.md](docs/HA-MIGRATION.md). Example dashboard: [docs/examples/dashboard.yaml](docs/examples/dashboard.yaml).

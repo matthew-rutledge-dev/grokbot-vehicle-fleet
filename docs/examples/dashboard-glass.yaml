@@ -896,6 +896,32 @@ sections:
       state_not:
       - unavailable
       - unknown
+  # Trunk and frunk covers (0.9.13). Tapping opens the cover controls, where
+  # open and close each ask for confirmation.
+  - type: tile
+    entity: cover.example_car_trunk
+    name: Trunk
+    icon: mdi:car-back
+    tap_action:
+      action: more-info
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: cover.example_car_trunk
+      state_not: unavailable
+  - type: tile
+    entity: cover.example_car_frunk
+    name: Frunk
+    icon: mdi:car
+    tap_action:
+      action: more-info
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: cover.example_car_frunk
+      state_not: unavailable
 - type: grid
   cards:
   - type: heading
