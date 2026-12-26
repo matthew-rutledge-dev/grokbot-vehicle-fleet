@@ -1,6 +1,6 @@
 # Example dashboard for the vehicle_fleet integration.
 # Placeholder entity ids: replace "example_car" with your car's device name.
-# Command entities (lock, climate, number, select, switch, button) exist only
+# Command entities (lock, climate, cover, number, select, switch, button) exist only
 # when commands are enabled in the
 # integration options. Every command tile asks for confirmation; do not move
 # these actions into automations.
@@ -69,6 +69,16 @@ sections:
             entity_id: button.example_car_homelink
           confirmation:
             text: Open/close the garage door via the car?
+      # Trunk and frunk covers (0.9.13). The rear trunk command is a toggle, so
+      # open and close do nothing when the trunk is already in that state.
+      - type: tile
+        entity: cover.example_car_trunk
+        tap_action:
+          action: more-info
+      - type: tile
+        entity: cover.example_car_frunk
+        tap_action:
+          action: more-info
   # Charging history (0.9.4, option on by default): Tesla's own history of public
   # and Supercharger sessions. One bar per session in a Markdown card, plus tiles
   # for the newest session and for when the history was last read.

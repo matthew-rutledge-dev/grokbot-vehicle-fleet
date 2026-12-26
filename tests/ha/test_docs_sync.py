@@ -27,7 +27,7 @@ DOCS = ROOT / "docs"
 EXAMPLES = DOCS / "examples"
 DASHBOARDS = (EXAMPLES / "dashboard.yaml", EXAMPLES / "dashboard-glass.yaml")
 
-DOMAINS = "sensor|binary_sensor|button|switch|number|select|lock|climate|update|device_tracker|zone"
+DOMAINS = "sensor|binary_sensor|button|switch|number|select|lock|climate|cover|update|device_tracker|zone"
 ENTITY = re.compile(rf"\b(?:{DOMAINS})\.[a-z0-9_]+\b")
 
 # Not entities at all: a service name and the home zone.

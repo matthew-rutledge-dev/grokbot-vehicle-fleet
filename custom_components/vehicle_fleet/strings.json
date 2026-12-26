@@ -331,6 +331,14 @@
         "name": "Destination"
       }
     },
+    "cover": {
+      "vehicle_state_ft": {
+        "name": "Frunk"
+      },
+      "vehicle_state_rt": {
+        "name": "Trunk"
+      }
+    },
     "lock": {
       "vehicle_state_locked": {
         "name": "[%key:component::lock::title%]"
