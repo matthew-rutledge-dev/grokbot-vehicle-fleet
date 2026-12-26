@@ -5,6 +5,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import bluetooth_auto_recovery
+import habluetooth.util
 import pytest
 from homeassistant.components.application_credentials import (
     DOMAIN as APPLICATION_CREDENTIALS_DOMAIN,
@@ -20,6 +22,17 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClien
 
 from custom_components.vehicle_fleet.config_flow import DEFAULT_OPTIONS
 from custom_components.vehicle_fleet.const import DOMAIN, REGION_BASE_URLS
+
+# habluetooth 10 dropped ``habluetooth.util.recover_adapter``. The released Home
+# Assistant test harness still patches that name in a session-wide autouse
+# fixture, so every test errors at setup once habluetooth 10 is installed.
+# Restore the old name as an alias of the same function habluetooth 9 imported.
+# Only added when missing, so older releases are untouched. Remove once the
+# harness patches the new name.
+if not hasattr(habluetooth.util, "recover_adapter") and hasattr(
+    bluetooth_auto_recovery, "recover_adapter"
+):
+    habluetooth.util.recover_adapter = bluetooth_auto_recovery.recover_adapter
 
 VIN = "5YJ000000EXAMPLE"
 BASE = REGION_BASE_URLS["na"]
