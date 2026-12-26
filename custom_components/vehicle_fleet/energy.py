@@ -25,6 +25,11 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import FleetAuthError, FleetClient, FleetError, FleetRateLimited
+from .latch import (
+    LATCH_CHARGER_LIVE_STATUS,
+    LATCH_ENERGY_LIVE_STATUS,
+    LatchStore,
+)
 from .const import (
     CHARGER_IDLE_INTERVAL,
     CHARGER_MAX_BACKOFF_S,
@@ -517,6 +522,7 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         interval: timedelta,
         site_name: str | None = None,
         charger_status: bool = True,
+        latches: LatchStore | None = None,
     ) -> None:
         """Initialize. ``site_id`` is a validated digit string."""
         super().__init__(
@@ -532,6 +538,7 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.base_interval = interval
         self.missing_scope = False
         self._logged_missing_scope = False
+        self._latches = latches
         self.charger_status = charger_status
         self.charger_calls = 0
         self._charger_scope_missing = False
@@ -555,6 +562,13 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_restore(self) -> None:
         """Load last connector snapshots (last session VIN and energy) with no API call."""
+        if self._latches is not None:
+            if self._latches.is_latched(LATCH_ENERGY_LIVE_STATUS):
+                # A 403 before the restart: stay off without asking Tesla again.
+                self.missing_scope = True
+                self.data = {**self.data, "missing_scope": True}
+            if self._latches.is_latched(LATCH_CHARGER_LIVE_STATUS):
+                self._charger_scope_missing = True
         stored = await self._store.async_load()
         if not isinstance(stored, dict):
             return
@@ -609,6 +623,8 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except FleetError as err:
             if is_missing_energy_access(err):
                 self.missing_scope = True
+                if self._latches is not None:
+                    await self._latches.async_latch(LATCH_ENERGY_LIVE_STATUS)
                 if not self._logged_missing_scope:
                     LOGGER.warning(
                         "Energy site live_status was refused (HTTP 403). "
@@ -718,6 +734,8 @@ class EnergySiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except FleetError as err:
             if is_missing_energy_access(err):
                 self._charger_scope_missing = True
+                if self._latches is not None:
+                    await self._latches.async_latch(LATCH_CHARGER_LIVE_STATUS)
                 LOGGER.warning(
                     "charger_live_status was refused (HTTP 403); "
                     "using live_status for Wall Connector state"

@@ -383,12 +383,13 @@ async def test_403_turns_the_feature_off(
     await tick(hass, freezer, 72)
     assert len(history_calls(aioclient_mock)) == 1
 
-    # Reloading (what signing in again does) tries once more and recovers.
+    # The 403 is saved, so a reload does not ask again (signing in again clears it;
+    # see test_latch.py).
     mock_fleet(aioclient_mock, "asleep", history=[record(5)])
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    assert len(history_calls(aioclient_mock)) == 1
-    assert hass.states.get(LAST).state == "40.0"
+    assert history_calls(aioclient_mock) == []
+    assert hass.states.get(LAST).state == STATE_UNAVAILABLE
 
 
 async def test_412_turns_the_feature_off(

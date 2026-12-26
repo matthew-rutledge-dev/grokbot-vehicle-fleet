@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.14
+
+Home Assistant keeps the 403 latches across restarts. No new entities, no command tools, no wakes.
+
+Home Assistant:
+- **Saved 403 latches.** When charging history, energy site `live_status` or `charger_live_status` answers 403 (missing scope), the integration stops asking that endpoint. Until now that latch lived in memory only, so every Home Assistant restart or reload asked the refused endpoint once more. The latch is now saved per config entry in `.storage` (`<domain>.<entry_id>.latch`, only endpoint names and the token's scope list) and loaded during setup before the first poll, so a latched endpoint stays off after a restart. It is saved once, when the 403 arrives.
+- **Clearing.** Signing in again (reauth) deletes the saved latch, and so does removing the config entry. If the token's scopes differ from the scopes saved with the latch, the latch is dropped at setup and the endpoint is tried again. A missing or unreadable latch file starts with nothing latched and logs a warning that names only the error type.
+- **Change in behaviour.** A reload no longer clears a 403 latch; sign in again to retry the endpoint.
+
 ## 0.9.13
 
 Trunk and frunk covers for Home Assistant, so Assist and voice can open and close them like a garage door. No command tools changed, no wakes.

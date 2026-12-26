@@ -37,6 +37,7 @@ from .api import (
     check_proxy_url,
     detect_base_url,
 )
+from .latch import async_clear_latches
 from .const import (
     CONF_BASE_URL,
     CONF_CACHED_DATA,
@@ -110,6 +111,8 @@ class OAuth2FlowHandler(
         if self.source == SOURCE_REAUTH:
             self._abort_if_unique_id_mismatch(reason="reauth_account_mismatch")
             entry = self._get_reauth_entry()
+            # Signing in again may add a missing scope: try latched endpoints again.
+            await async_clear_latches(self.hass, entry.entry_id)
             return self.async_update_reload_and_abort(
                 entry, data={**entry.data, **data}
             )

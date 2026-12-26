@@ -49,6 +49,7 @@ from .const import (
 from .charging_history import ChargingHistoryCoordinator
 from .coordinator import VehicleFleetCoordinator
 from .energy import EnergySiteCoordinator, is_missing_energy_access, site_id_from_product
+from .latch import LatchStore, async_clear_latches
 from .usage import CountingOAuth2Implementation, UsageTracker
 
 PLATFORMS: list[Platform] = [
@@ -119,6 +120,8 @@ class VehicleFleetData:
     vehicles: list[VehicleRuntime] = field(default_factory=list)
     energy_sites: list[EnergySiteRuntime] = field(default_factory=list)
     options: dict[str, Any] = field(default_factory=dict)
+    # Saved 403 latches (None only for data built without setup).
+    latches: LatchStore | None = None
 
 
 type VehicleFleetConfigEntry = ConfigEntry[VehicleFleetData]
@@ -185,6 +188,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
     cached_data = opts.get(CONF_CACHED_DATA, True) is not False
     charger_status = opts.get(CONF_CHARGER_LIVE_STATUS, True) is not False
     charging_history = opts.get(CONF_CHARGING_HISTORY, True) is not False
+    # Saved 403 latches, loaded before the first poll of any endpoint that can latch.
+    latches = LatchStore(hass, entry)
+    await latches.async_load()
 
     proxy_ssl = None
     if commands_enabled and ca_path:
@@ -228,6 +234,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
         commands_enabled=commands_enabled,
         location=location,
         options=opts,
+        latches=latches,
     )
     for product in products:
         vin = product.get("vin")
@@ -258,10 +265,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry)
         data.vehicles.append(runtime)
         if charging_history:
             runtime.history = await _async_setup_history(
-                hass, entry, client, vin, coordinator, location
+                hass, entry, client, vin, coordinator, location, latches
             )
 
-    await _async_setup_energy_sites(hass, entry, client, data, minutes, charger_status)
+    await _async_setup_energy_sites(
+        hass, entry, client, data, minutes, charger_status, latches
+    )
 
     entry.runtime_data = data
     await hass.config_entries.async_forward_entry_setups(
@@ -290,6 +299,7 @@ async def _async_setup_history(
     vin: str,
     vehicle: VehicleFleetCoordinator,
     location: bool,
+    latches: LatchStore | None = None,
 ) -> ChargingHistoryCoordinator:
     """Start the charging-history coordinator for one car.
 
@@ -297,7 +307,9 @@ async def _async_setup_history(
     read again (the time of the last read is saved). A failure never stops setup;
     only a rejected token (401) is an auth failure for the entry.
     """
-    history = ChargingHistoryCoordinator(hass, entry, client, vin, vehicle, location=location)
+    history = ChargingHistoryCoordinator(
+        hass, entry, client, vin, vehicle, location=location, latches=latches
+    )
     await history.async_restore()
     try:
         await history.async_config_entry_first_refresh()
@@ -316,6 +328,7 @@ async def _async_setup_energy_sites(
     data: VehicleFleetData,
     minutes: int,
     charger_status: bool = True,
+    latches: LatchStore | None = None,
 ) -> None:
     """Discover energy sites from /products and start live_status coordinators.
 
@@ -355,6 +368,7 @@ async def _async_setup_energy_sites(
             interval=interval,
             site_name=name,
             charger_status=charger_status,
+            latches=latches,
         )
         await coordinator.async_restore()
         try:
@@ -390,6 +404,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: VehicleFleetConfigEntry
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Delete saved last values when the entry is removed."""
+    # Removed by name as well: a file not yet written to disk is still dropped.
+    await async_clear_latches(hass, entry.entry_id)
     prefix = f"{DOMAIN}.{entry.entry_id}."
     storage_dir = hass.config.path(".storage")
 

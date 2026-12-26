@@ -15,7 +15,6 @@ waits an hour.
 
 from __future__ import annotations
 
-
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
@@ -29,7 +28,6 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .api import FleetAuthError, FleetClient, FleetError, FleetRateLimited
-from .sanitize import MAX_REASON, sanitise_reason
 from .const import (
     DOMAIN,
     EVENT_WALL_CONNECTOR_SESSION,
@@ -44,6 +42,8 @@ from .const import (
     RETRY_AFTER_MIN_S,
     STORAGE_VERSION,
 )
+from .latch import LATCH_CHARGING_HISTORY, LatchStore
+from .sanitize import MAX_REASON, sanitise_reason
 
 STATUS_OK = "ok"
 STATUS_NO_DATA = "no_data"
@@ -246,6 +246,7 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         vehicle: DataUpdateCoordinator[dict[str, Any]],
         *,
         location: bool,
+        latches: LatchStore | None = None,
     ) -> None:
         """Initialize. ``vehicle`` is the car's own coordinator (never polled from here)."""
         super().__init__(
@@ -259,6 +260,7 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.vin = vin
         self.location = location
         self._vehicle = vehicle
+        self._latches = latches
         self.calls = 0
         # Every attempt since HA started, answered or not (calls counts answered ones).
         self.attempts = 0
@@ -310,7 +312,7 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Load the last read (time, back-off, sessions) with no API call."""
         stored = await self._store.async_load()
         if not isinstance(stored, dict):
-            return
+            stored = {}
 
         def when(key: str) -> datetime | None:
             raw = stored.get(key)
@@ -342,6 +344,9 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Saved by an older version, or edited: sanitise again before showing it.
             self.last_error = sanitise_reason(reason)
             self.last_error_at = when("last_error_at")
+        if self._latches is not None and self._latches.is_latched(LATCH_CHARGING_HISTORY):
+            # A 403 before the restart or reload: stay off without asking Tesla again.
+            self.status = STATUS_MISSING_SCOPE
         self.data = self._data()
 
     async def _async_save(self) -> None:
@@ -417,6 +422,9 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._record_failure(err, now, STATUS_RATE_LIMITED)
         except FleetError as err:
             self._handle_error(err, now, unplug_seq)
+            if err.status == 403 and self._latches is not None:
+                # Saved now, so a restart does not ask again.
+                await self._latches.async_latch(LATCH_CHARGING_HISTORY)
         except Exception as err:  # noqa: BLE001 — a bug here must not break the poll; report it
             self._backoff_until = now + HISTORY_ERROR_BACKOFF
             self._record_failure(err, now, STATUS_ERROR, prefix="unexpected ")
