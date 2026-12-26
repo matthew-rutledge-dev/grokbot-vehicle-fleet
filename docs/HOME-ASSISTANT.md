@@ -200,6 +200,39 @@ Signed commands go only to your configured proxy, with your access token; Wake g
 
 **HomeLink:** on press, checks the car is online, makes one live read (`vehicle_state` and, if location is on, `location_data`), refuses if the car reports no HomeLink device nearby, then sends `trigger_homelink` with the car's coordinates (or your Home Assistant home location when location is off). The car only acts near its programmed device.
 
+## Voice & Assist
+
+Home Assistant Assist (and voice assistants built on it) can control the standard entity types this integration creates, once you expose them. Nothing is exposed by default.
+
+**Good to expose** (Settings → Voice assistants → Expose, or the entity's settings):
+
+- `climate.<car>_climate`: "set the car heat to 70", "turn on the car climate".
+- `cover.<car>_trunk` (rear trunk, open and close): "open the car trunk", "close the trunk".
+- Seat heater selects (`select.<car>_seat_heater_front_left` and the other seats): "set the driver seat heater to medium".
+- `switch.<car>_defrost`: "turn on the car defrost".
+- `switch.<car>_steering_wheel_heater`: "turn on the steering wheel heater".
+
+**Best left unexposed by default:** the door lock, `cover.<car>_frunk`, HomeLink, horn, flash lights, charging and Sentry mode. A misheard sentence, a guest or a voice assistant mistake could otherwise unlock the car, open the garage-facing HomeLink, or honk. The frunk cannot be closed remotely, so an accidental open means closing it by hand. Expose any of these only if you accept that risk.
+
+**Aliases:** give each exposed entity short, natural aliases, for example "car heat", "car climate", "car trunk", "trunk", "driver seat heater" and "steering wheel heat". Assist matches the aliases as well as the entity name.
+
+**Prep scripts:** [examples/assist-prep-scripts.yaml](examples/assist-prep-scripts.yaml) has three scripts you start yourself, by voice or from the dashboard:
+
+- `script.vehicle_preheat` ("Preheat car"): climate to 70 °F (or a `temperature` you pass), plus the driver seat heater on medium and the steering wheel heater when it is cold outside.
+- `script.vehicle_max_defrost` ("Max defrost car"): max defrost, driver seat heater on medium and steering wheel heater.
+- `script.vehicle_cool_down` ("Cool down car"): climate to 68 °F (or a `temperature` you pass).
+
+If the car is not online, a script presses the Wake button once (a billed wake, only because you asked) and waits up to 35 seconds. Each script then waits for the cabin (up to 20 minutes, or 15 for defrost) and sends a notification when it is ready, or when it stopped early or timed out. The defaults are in °F; the file notes the °C values.
+
+To use them:
+
+1. Copy the three scripts under `script:` into your `scripts.yaml` or the `script:` section of `configuration.yaml`. In the script editor, paste one script's body in YAML mode.
+2. Replace `example_car` with your car's device name, and `notify.mobile_app_example_phone` with your notify action. Optionally uncomment the speaker announcement.
+3. Reload scripts (Developer tools → YAML → Scripts).
+4. Expose the three scripts to Assist and add aliases such as "preheat the car", "warm up the car", "defrost the car" and "cool down the car".
+
+These are scripts you start, not automations: they have no triggers and never run on their own.
+
 ## No automations
 
 This integration ships **no automations, blueprints or geofence actions**, and never acts on its own (Fleet API Agreement: no automatic or autonomous control). Do not wire the command entities into your own automations. Use them from a dashboard tile with a confirmation, or by voice. See [examples/dashboard.yaml](examples/dashboard.yaml). Remote start (keyless driving) is not included.

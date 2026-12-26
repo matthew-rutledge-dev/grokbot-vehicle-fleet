@@ -314,7 +314,7 @@ When an alert needs an action, the agent comes back through this plugin's confir
 - Commands (lock, climate, trunk and frunk, Sentry, charging, flash, honk, HomeLink, Wake) exist only after you enable them in the options and set your `tesla-http-proxy` URL. No automations, blueprints or geofence actions are shipped; don't wire the command entities into automations.
 - Entity keys and units mirror HA core's `tesla_fleet` so entity ids can match; see the migration guide.
 
-Setup, cost estimate and entity list: [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md). Migration: [docs/HA-MIGRATION.md](docs/HA-MIGRATION.md). Example dashboard: [docs/examples/dashboard.yaml](docs/examples/dashboard.yaml).
+Setup, cost estimate and entity list: [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md). Migration: [docs/HA-MIGRATION.md](docs/HA-MIGRATION.md). Example dashboard: [docs/examples/dashboard.yaml](docs/examples/dashboard.yaml). Voice and Assist prep scripts (preheat, max defrost, cool down, with a ready notification): [docs/examples/assist-prep-scripts.yaml](docs/examples/assist-prep-scripts.yaml).
 
 ### Charging history card
 

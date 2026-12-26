@@ -896,8 +896,8 @@ sections:
       state_not:
       - unavailable
       - unknown
-  # Trunk and frunk covers (0.9.13). Tapping opens the cover controls, where
-  # open and close each ask for confirmation.
+  # Trunk and frunk covers (0.9.13). Tapping opens the cover controls, so you
+  # still have to click Open or Close there; a tap does not act right away.
   - type: tile
     entity: cover.example_car_trunk
     name: Trunk

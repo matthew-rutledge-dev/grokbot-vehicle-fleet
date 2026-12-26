@@ -8,6 +8,8 @@ ids it registers are read back. Placeholder names only.
 from __future__ import annotations
 
 import json
+
+import yaml
 import re
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -26,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 EXAMPLES = DOCS / "examples"
 DASHBOARDS = (EXAMPLES / "dashboard.yaml", EXAMPLES / "dashboard-glass.yaml")
+ASSIST_SCRIPTS = EXAMPLES / "assist-prep-scripts.yaml"
 
 DOMAINS = "sensor|binary_sensor|button|switch|number|select|lock|climate|cover|update|device_tracker|zone"
 ENTITY = re.compile(rf"\b(?:{DOMAINS})\.[a-z0-9_]+\b")
@@ -182,3 +185,66 @@ def test_documented_version_matches_manifest_and_mcp() -> None:
     assert found and found.group(1) == version, title
     mcp = json.loads((ROOT / "mcp/vehicle-fleet/package.json").read_text())
     assert mcp["version"] == version
+
+
+async def test_assist_prep_scripts_parse_and_only_use_entities_the_integration_creates(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    data = yaml.safe_load(ASSIST_SCRIPTS.read_text(encoding="utf-8"))
+    assert isinstance(data, dict) and set(data) == {"script"}
+    scripts = data["script"]
+    assert set(scripts) == {"vehicle_preheat", "vehicle_max_defrost", "vehicle_cool_down"}
+    for script in scripts.values():
+        assert script["mode"] == "single"
+        assert isinstance(script["sequence"], list) and script["sequence"]
+
+    created = {canonical(e) for e in await _created_ids(hass, aioclient_mock)}
+    ids = _ids(ASSIST_SCRIPTS) - SERVICE_LIKE
+    assert ids, "no entity ids found in the Assist prep scripts"
+    problems = []
+    for entity_id in sorted(ids):
+        group = canonical(entity_id)
+        if group is None or group not in created:
+            problems.append(entity_id)
+    assert not problems, "ids that the integration does not create: " + ", ".join(problems)
+
+
+# Service names that look like entity ids, plus the placeholder targets that
+# belong to other integrations (notifications and an optional speaker).
+OTHER_PLACEHOLDER_IDS = {
+    "notify.mobile_app_example_phone",
+    "tts.example_speaker",
+    "media_player.example_speaker",
+}
+SERVICE_LIKE = {
+    "climate.set_temperature",
+    "select.select_option",
+    "switch.turn_on",
+    "tts.speak",
+}
+
+
+def test_assist_prep_scripts_use_example_car_placeholders_only() -> None:
+    text = ASSIST_SCRIPTS.read_text(encoding="utf-8")
+    for entity_id in _ids(ASSIST_SCRIPTS) - SERVICE_LIKE:
+        assert entity_id.split(".", 1)[1].startswith("example_car_"), entity_id
+    others = (
+        set(re.findall(r"\b(?:notify|tts|media_player)\.[a-z0-9_]+\b", text)) - SERVICE_LIKE
+    )
+    assert "notify.mobile_app_example_phone" in others
+    assert others <= OTHER_PLACEHOLDER_IDS, sorted(others - OTHER_PLACEHOLDER_IDS)
+
+
+@pytest.mark.parametrize("doc", ["README.md", "docs/HOME-ASSISTANT.md"])
+def test_assist_prep_scripts_are_linked(doc: str) -> None:
+    text = (ROOT / doc).read_text(encoding="utf-8")
+    resolved = set()
+    for target in LINK.findall(text):
+        path = urlsplit(target).path
+        if not path:
+            continue
+        try:
+            resolved.add(str(((ROOT / doc).parent / path).resolve().relative_to(ROOT)))
+        except ValueError:
+            pass
+    assert "docs/examples/assist-prep-scripts.yaml" in resolved, f"{doc} does not link the Assist prep scripts"
