@@ -1,0 +1,249 @@
+# Voice and Assist prep scripts for the Vehicle Fleet integration.
+#
+# Copy the three scripts below into your scripts (Settings -> Automations &
+# scenes -> Scripts -> create, or the `script:` section of configuration.yaml),
+# replace `example_car` with your car's device name, and replace
+# `notify.mobile_app_example_phone` with your own notify action. Then reload
+# scripts and expose the three scripts to Assist.
+#
+# Needs commands enabled in the integration options. Each script runs only when
+# you start it (by voice, or from the dashboard). Nothing runs on a schedule or
+# a trigger. If the car is not online, the script presses the Wake button once
+# (a billed wake) and waits up to 35 seconds. It never wakes the car otherwise.
+#
+# Temperatures: the defaults (70 and 68) are in degrees Fahrenheit, which is
+# what the temperature sensors and the climate entity show when Home Assistant
+# uses Fahrenheit. The cold threshold and the "within 2 degrees" check follow
+# the unit of the inside temperature sensor (45 F / 7 C, and 2 F / 1 C). If
+# Home Assistant uses Celsius, change the defaults to about 21 and 20, and the
+# field ranges (59 to 82) to about 15 to 28.
+#
+# Seat heaters and the steering wheel heater only work while climate is on, so
+# each script turns climate on first.
+
+
+script:
+  vehicle_preheat:
+    alias: Preheat car
+    description: Warm up the car, then send a notification when the cabin is ready.
+    icon: mdi:heat-wave
+    mode: single
+    fields:
+      temperature:
+        name: Temperature
+        description: Target cabin temperature (default 70 F; use about 21 for Celsius).
+        default: 70
+        selector:
+          number:
+            min: 59
+            max: 82
+            step: 1
+    sequence:
+      - variables:
+          target: "{{ temperature | default(70, true) | float(70) }}"
+          celsius: "{{ state_attr('sensor.example_car_inside_temperature', 'unit_of_measurement') == '°C' }}"
+          tolerance: "{{ 1 if celsius else 2 }}"
+          cold_below: "{{ 7 if celsius else 45 }}"
+      # Wake only if the car is not online, and only because you asked.
+      - if:
+          - condition: not
+            conditions:
+              - condition: state
+                entity_id: sensor.example_car_vehicle_state
+                state: online
+        then:
+          - action: button.press
+            target:
+              entity_id: button.example_car_wake
+          - wait_template: "{{ is_state('sensor.example_car_vehicle_state', 'online') }}"
+            timeout: "00:00:35"
+            continue_on_timeout: true
+          - delay: "00:00:02"
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.example_car_climate
+        data:
+          hvac_mode: heat_cool
+          temperature: "{{ target }}"
+      # When it is cold outside, also warm the driver seat and the steering wheel.
+      - if:
+          - condition: template
+            value_template: >-
+              {% set outside = states('sensor.example_car_outside_temperature') | float(none) %}
+              {{ outside is not none and outside < cold_below }}
+        then:
+          - action: select.select_option
+            target:
+              entity_id: select.example_car_seat_heater_front_left
+            data:
+              option: medium
+            continue_on_error: true
+          - action: switch.turn_on
+            target:
+              entity_id: switch.example_car_steering_wheel_heater
+            continue_on_error: true
+      # Wait until the cabin is within 2 degrees of the target, up to 20 minutes.
+      # Stops early if climate is turned off. Reads only the sensors Home
+      # Assistant already has; the wait makes no extra calls of its own.
+      - wait_template: >-
+          {% set inside = states('sensor.example_car_inside_temperature') | float(none) %}
+          {{ is_state('climate.example_car_climate', 'off')
+             or (inside is not none and (inside - target) | abs <= tolerance) }}
+        timeout: "00:20:00"
+        continue_on_timeout: true
+      - variables:
+          inside_now: "{{ states('sensor.example_car_inside_temperature') }}"
+          unit: "{{ state_attr('sensor.example_car_inside_temperature', 'unit_of_measurement') }}"
+          ready: >-
+            {% set inside = states('sensor.example_car_inside_temperature') | float(none) %}
+            {{ inside is not none and (inside - target) | abs <= tolerance
+               and not is_state('climate.example_car_climate', 'off') }}
+      - action: notify.mobile_app_example_phone
+        data:
+          title: "{{ 'Car is ready' if ready else 'Car warm-up not finished' }}"
+          message: >-
+            {% if ready %}The cabin is at {{ inside_now }}{{ unit }} (target {{ target }}{{ unit }}).
+            {% elif is_state('climate.example_car_climate', 'off') %}Climate was turned off before the cabin reached {{ target }}{{ unit }}.
+            {% else %}The cabin is at {{ inside_now }}{{ unit }} after 20 minutes (target {{ target }}{{ unit }}).
+            {% endif %}
+      # Optional: also announce it on a speaker (uncomment and set your speaker).
+      # - action: tts.speak
+      #   target:
+      #     entity_id: tts.example_speaker
+      #   data:
+      #     media_player_entity_id: media_player.example_speaker
+      #     message: "{{ 'The car is ready.' if ready else 'The car is not ready yet.' }}"
+
+  vehicle_max_defrost:
+    alias: Max defrost car
+    description: Turn on max defrost, the driver seat heater and the steering wheel heater, then notify when done.
+    icon: mdi:car-defrost-front
+    mode: single
+    sequence:
+      - variables:
+          celsius: "{{ state_attr('sensor.example_car_inside_temperature', 'unit_of_measurement') == '°C' }}"
+          tolerance: "{{ 1 if celsius else 2 }}"
+      - if:
+          - condition: not
+            conditions:
+              - condition: state
+                entity_id: sensor.example_car_vehicle_state
+                state: online
+        then:
+          - action: button.press
+            target:
+              entity_id: button.example_car_wake
+          - wait_template: "{{ is_state('sensor.example_car_vehicle_state', 'online') }}"
+            timeout: "00:00:35"
+            continue_on_timeout: true
+          - delay: "00:00:02"
+      # Max defrost turns climate on, which the seat and steering wheel heaters need.
+      - action: switch.turn_on
+        target:
+          entity_id: switch.example_car_defrost
+      - action: select.select_option
+        target:
+          entity_id: select.example_car_seat_heater_front_left
+        data:
+          option: medium
+        continue_on_error: true
+      - action: switch.turn_on
+        target:
+          entity_id: switch.example_car_steering_wheel_heater
+        continue_on_error: true
+      # Defrost has no target temperature. Wait until the cabin has warmed by at
+      # least 2 degrees from where it started, or 15 minutes, whichever is first.
+      - variables:
+          start_inside: "{{ states('sensor.example_car_inside_temperature') | float(none) }}"
+      - wait_template: >-
+          {% set inside = states('sensor.example_car_inside_temperature') | float(none) %}
+          {{ is_state('switch.example_car_defrost', 'off')
+             or (inside is not none and start_inside is not none
+                 and inside - start_inside >= tolerance) }}
+        timeout: "00:15:00"
+        continue_on_timeout: true
+      - variables:
+          inside_now: "{{ states('sensor.example_car_inside_temperature') }}"
+          unit: "{{ state_attr('sensor.example_car_inside_temperature', 'unit_of_measurement') }}"
+      - action: notify.mobile_app_example_phone
+        data:
+          title: Car defrost finished
+          message: "Max defrost has been running. The cabin is at {{ inside_now }}{{ unit }}."
+      # Optional: also announce it on a speaker (uncomment and set your speaker).
+      # - action: tts.speak
+      #   target:
+      #     entity_id: tts.example_speaker
+      #   data:
+      #     media_player_entity_id: media_player.example_speaker
+      #     message: "The car is defrosted."
+
+  vehicle_cool_down:
+    alias: Cool down car
+    description: Cool the car, then send a notification when the cabin is ready.
+    icon: mdi:snowflake
+    mode: single
+    fields:
+      temperature:
+        name: Temperature
+        description: Target cabin temperature (default 68 F; use about 20 for Celsius).
+        default: 68
+        selector:
+          number:
+            min: 59
+            max: 82
+            step: 1
+    sequence:
+      - variables:
+          target: "{{ temperature | default(68, true) | float(68) }}"
+          celsius: "{{ state_attr('sensor.example_car_inside_temperature', 'unit_of_measurement') == '°C' }}"
+          tolerance: "{{ 1 if celsius else 2 }}"
+      - if:
+          - condition: not
+            conditions:
+              - condition: state
+                entity_id: sensor.example_car_vehicle_state
+                state: online
+        then:
+          - action: button.press
+            target:
+              entity_id: button.example_car_wake
+          - wait_template: "{{ is_state('sensor.example_car_vehicle_state', 'online') }}"
+            timeout: "00:00:35"
+            continue_on_timeout: true
+          - delay: "00:00:02"
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.example_car_climate
+        data:
+          hvac_mode: heat_cool
+          temperature: "{{ target }}"
+      # Wait until the cabin is within 2 degrees of the target, up to 20 minutes.
+      # Stops early if climate is turned off.
+      - wait_template: >-
+          {% set inside = states('sensor.example_car_inside_temperature') | float(none) %}
+          {{ is_state('climate.example_car_climate', 'off')
+             or (inside is not none and (inside - target) | abs <= tolerance) }}
+        timeout: "00:20:00"
+        continue_on_timeout: true
+      - variables:
+          inside_now: "{{ states('sensor.example_car_inside_temperature') }}"
+          unit: "{{ state_attr('sensor.example_car_inside_temperature', 'unit_of_measurement') }}"
+          ready: >-
+            {% set inside = states('sensor.example_car_inside_temperature') | float(none) %}
+            {{ inside is not none and (inside - target) | abs <= tolerance
+               and not is_state('climate.example_car_climate', 'off') }}
+      - action: notify.mobile_app_example_phone
+        data:
+          title: "{{ 'Car is ready' if ready else 'Car cool-down not finished' }}"
+          message: >-
+            {% if ready %}The cabin is at {{ inside_now }}{{ unit }} (target {{ target }}{{ unit }}).
+            {% elif is_state('climate.example_car_climate', 'off') %}Climate was turned off before the cabin reached {{ target }}{{ unit }}.
+            {% else %}The cabin is at {{ inside_now }}{{ unit }} after 20 minutes (target {{ target }}{{ unit }}).
+            {% endif %}
+      # Optional: also announce it on a speaker (uncomment and set your speaker).
+      # - action: tts.speak
+      #   target:
+      #     entity_id: tts.example_speaker
+      #   data:
+      #     media_player_entity_id: media_player.example_speaker
+      #     message: "{{ 'The car is ready.' if ready else 'The car is not ready yet.' }}"
