@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.15
+
+MCP server fixes for newer tesla-http-proxy builds and charging history filters. No Home Assistant runtime changes; the integration version only follows the release.
+
+MCP server:
+- **Command 412 = unpaired virtual key.** tesla-http-proxy builds after v0.4.1 answer HTTP 412 instead of 500 when the app's public key is not paired with the vehicle. A 412 from a vehicle command (through the proxy, a REST-only command, or `signed_command`) is now reported as `virtual_key_missing` with the pairing hint, whether the body is empty or names the key. Before, an empty body gave the read-endpoint text "cached data not supported". A 412 that says the developer app is not registered in the region ("Unregistered account") still reports `partner_not_registered`. Read endpoints such as `vehicle_data_cached` keep their existing 412 handling. A 412 whose text mentions a key is no longer read as `partner_not_registered`.
+- **`get_charging_history` date bounds.** Tesla ignores `startTime` or `endTime` unless both are sent, so passing only `start_time` or only `end_time` is now refused before any call (`invalid_arguments`, nothing sent) with a message saying both must be passed together. The tool description says the same. `page_size` was already limited to 1 to 50 and still is.
+
 ## 0.9.14
 
 Home Assistant keeps the 403 latches across restarts. No new entities, no command tools, no wakes.

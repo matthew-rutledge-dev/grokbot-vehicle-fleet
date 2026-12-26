@@ -210,13 +210,13 @@ export const CHARGING_TOOLS: ToolDef[] = [
     kind: "read",
     tool: {
       name: "get_charging_history",
-      description: `Public / Supercharger charging sessions on the account (GET dx/charging/history; not business charging_sessions): start and stop time, energy (kWh), fees and totals per currency, and invoice references for get_charging_invoice. Account-level cloud read: no car is contacted and nothing wakes. Needs the ${CHARGING_SCOPE} scope. Newest first by default, paged (page_size up to ${MAX_SESSIONS}). Site names are left out when TESLA_FLEET_ENABLE_LOCATION is off. One billable data call, cached 5 min.`,
+      description: `Public / Supercharger charging sessions on the account (GET dx/charging/history; not business charging_sessions): start and stop time, energy (kWh), fees and totals per currency, and invoice references for get_charging_invoice. Account-level cloud read: no car is contacted and nothing wakes. Needs the ${CHARGING_SCOPE} scope. Newest first by default, paged (page_size up to ${MAX_SESSIONS}). To filter by date, pass start_time and end_time together: Tesla ignores a single date bound, so one without the other is refused. Site names are left out when TESLA_FLEET_ENABLE_LOCATION is off. One billable data call, cached 5 min.`,
       inputSchema: {
         type: "object",
         properties: {
           vin: { type: "string", description: "Only this vehicle's sessions (17-character VIN). Default: every vehicle on the account." },
-          start_time: { type: "string", description: "ISO 8601 with offset, e.g. 2026-01-01T00:00:00-05:00." },
-          end_time: { type: "string", description: "ISO 8601 with offset." },
+          start_time: { type: "string", description: "ISO 8601 with offset, e.g. 2026-01-01T00:00:00-05:00. Must be passed together with end_time." },
+          end_time: { type: "string", description: "ISO 8601 with offset. Must be passed together with start_time." },
           page: { type: "integer", minimum: 1, maximum: 500, description: "Page number (default 1)." },
           page_size: { type: "integer", minimum: 1, maximum: MAX_SESSIONS, description: `Sessions per page (default 20, max ${MAX_SESSIONS}).` },
           sort_order: { type: "string", enum: ["ASC", "DESC"], description: "By charge start time (default DESC: newest first)." },
@@ -227,6 +227,10 @@ export const CHARGING_TOOLS: ToolDef[] = [
       const vin = vinArg(args.vin);
       const start = timeArg(args.start_time, "start_time");
       const end = timeArg(args.end_time, "end_time");
+      if ((start === undefined) !== (end === undefined)) {
+        throw new LocalRefusal("invalid_arguments",
+          `Only ${start === undefined ? "end_time" : "start_time"} was given: Tesla ignores a single date bound and would return unfiltered sessions, so start_time and end_time must be passed together; nothing was sent.`);
+      }
       if (start && end && Date.parse(start) > Date.parse(end)) {
         throw new LocalRefusal("invalid_arguments", "start_time must not be after end_time; nothing was sent.");
       }

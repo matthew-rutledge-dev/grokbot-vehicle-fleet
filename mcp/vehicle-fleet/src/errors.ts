@@ -121,7 +121,8 @@ export function mapFleetError(
       return mk("vehicle_unavailable", "Vehicle is asleep, offline, or has poor connectivity (this request was still billed).",
         "Do not retry in a loop. Ask the user before calling wake_vehicle, or try again later.");
     case 412:
-      if (text.includes("regist"))
+      // Region registration only. A 412 about a key ("not registered with the vehicle") is not that.
+      if (text.includes("regist") && !/\bkey\b/.test(text))
         return mk("partner_not_registered", "The developer app is not registered in this region.",
           "Call the partner register endpoint for this region (skill vehicle-fleet-setup).");
       return mk("precondition_failed", noUrls(desc || err) || "Precondition failed (e.g. cached data not supported for this vehicle).");
