@@ -318,3 +318,64 @@ def test_assist_prep_scripts_are_linked(doc: str) -> None:
         except ValueError:
             pass
     assert "docs/examples/assist-prep-scripts.yaml" in resolved, f"{doc} does not link the Assist prep scripts"
+
+
+WC_SESSION_ENERGY = "sensor.example_wall_connector_session_energy"
+
+
+def _all_cards(node: object):
+    """Every card mapping in a dashboard view, nested cards included."""
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from _all_cards(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _all_cards(item)
+
+
+def _card_entities(card: dict) -> list[str]:
+    out = []
+    for item in card.get("entities", []) or []:
+        out.append(item if isinstance(item, str) else item.get("entity"))
+    return out
+
+
+@pytest.mark.parametrize("path", DASHBOARDS, ids=lambda p: p.name)
+async def test_example_dashboards_chart_home_wall_connector_energy_from_local_statistics(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, path: Path
+) -> None:
+    """Both examples chart home Wall Connector energy per day from local statistics."""
+    view = yaml.safe_load(path.read_text(encoding="utf-8"))
+    charts = [
+        card
+        for card in _all_cards(view)
+        if card.get("type") == "statistics-graph" and WC_SESSION_ENERGY in _card_entities(card)
+    ]
+    assert len(charts) == 1, f"{path.name}: expected one home Wall Connector statistics chart"
+    chart = charts[0]
+    assert chart["chart_type"] == "bar"
+    assert chart["period"] == "day"
+    assert 7 <= chart["days_to_show"] <= 30
+    # Session energy is total_increasing and resets at plug-in, so "change" is
+    # the energy delivered in each period.
+    assert chart["stat_types"] == ["change"]
+    assert chart["visibility"] == [
+        {"condition": "state", "entity": WC_SESSION_ENERGY, "state_not": "unavailable"}
+    ]
+
+    # The charted sensor is one the integration creates, and it keeps long-term
+    # statistics (state class total_increasing).
+    created = await _created_ids(hass, aioclient_mock)
+    matches = [e for e in created if canonical(e) == canonical(WC_SESSION_ENERGY)]
+    assert matches, "the integration does not create the Wall Connector session energy sensor"
+    for entity_id in matches:
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.attributes.get("state_class") == "total_increasing", entity_id
+        assert state.attributes.get("device_class") == "energy", entity_id
+
+
+def test_home_assistant_doc_mentions_the_home_wall_connector_chart() -> None:
+    text = (DOCS / "HOME-ASSISTANT.md").read_text(encoding="utf-8")
+    assert "Both example dashboards include a local Home Wall Connector chart" in text

@@ -354,6 +354,27 @@ sections:
       name: Power
     - entity: sensor.example_wall_connector_connected_vehicle
       name: Car
+  # Home Wall Connector charging, per day for the last 30 days (the history
+  # graph above shows the last 3 days of power). This reads Home Assistant's
+  # local long-term statistics (zero extra paid Tesla API calls) and covers home
+  # charging, which Tesla's public/Supercharger charging-history API leaves out.
+  # Session energy is total_increasing and resets at each plug-in, so the daily
+  # "change" is the energy delivered at home that day. Hidden when there is no
+  # Wall Connector (the sensor is missing or unavailable).
+  - type: statistics-graph
+    title: Home charging energy per day (30 days)
+    chart_type: bar
+    period: day
+    days_to_show: 30
+    stat_types:
+    - change
+    entities:
+    - entity: sensor.example_wall_connector_session_energy
+      name: Home charging
+    visibility:
+    - condition: state
+      entity: sensor.example_wall_connector_session_energy
+      state_not: unavailable
   - type: logbook
     title: Who charged (3 days)
     hours_to_show: 72

@@ -106,6 +106,31 @@ sections:
       - type: tile
         entity: sensor.example_car_charging_history_updated
         name: History read
+  # Home Wall Connector charging, per day for the last 30 days. This reads Home
+  # Assistant's local long-term statistics (zero extra paid Tesla API calls) and
+  # covers home charging, which Tesla's public/Supercharger charging-history API
+  # leaves out. Session energy is total_increasing and resets at each plug-in, so
+  # the daily "change" is the energy delivered at home that day. The card is
+  # hidden when there is no Wall Connector (the sensor is missing or unavailable).
+  # Replace "example_wall_connector" with your Wall Connector device name.
+  - type: grid
+    cards:
+      - type: heading
+        heading: Home Wall Connector charging
+      - type: statistics-graph
+        title: Home charging energy per day (30 days)
+        chart_type: bar
+        period: day
+        days_to_show: 30
+        stat_types:
+          - change
+        entities:
+          - entity: sensor.example_wall_connector_session_energy
+            name: Home charging
+        visibility:
+          - condition: state
+            entity: sensor.example_wall_connector_session_energy
+            state_not: unavailable
   # Other read-only sensors and binary sensors. Odometer, connectivity status,
   # service mode, cached-values flag and data as of.
   - type: grid
