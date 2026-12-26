@@ -461,6 +461,25 @@ export function requireIntent(args: ToolArgs): void {
   }
 }
 
+/**
+ * HTTP 412 on a vehicle command endpoint. tesla-http-proxy builds after v0.4.1 (vehicle-command
+ * main) answer 412 instead of 500 when the app's public key is not paired with the vehicle, and
+ * Fleet API can answer 412 on signed_command too. The generic 412 mapping ("cached data not
+ * supported") is for read endpoints, so on a command it is re-read as an unpaired virtual key.
+ * A 412 that says the developer app is not registered in the region ("Unregistered account")
+ * keeps that meaning. Returns the error to use (unchanged when it is not a command 412).
+ */
+export function commandPreconditionError(e: unknown, ctx: ToolContext): unknown {
+  if (!(e instanceof FleetApiError) || e.info.status !== 412) return e;
+  if (e.info.code === "partner_not_registered") return e;
+  return new FleetApiError({
+    ...e.info,
+    code: "virtual_key_missing",
+    message: "The command endpoint answered 412 (precondition failed): this app's virtual key is most likely not paired with the vehicle, so the command was not executed.",
+    hint: pairingHint(ctx),
+  });
+}
+
 export function pairingHint(ctx: ToolContext): string {
   const domain = ctx.config.keyDomain ?? "<your-domain>";
   return `Pair the app's virtual key in the Tesla app: https://www.tesla.com/_ak/${domain}`;
@@ -670,6 +689,7 @@ export async function runVehicle(args: ToolArgs, ctx: ToolContext, o: SendOpts):
     } catch (e) {
       const partial = multi ? { failedStep: s.endpoint, completedSteps: done } : {};
       const sentField = (failed: boolean | "unknown") => (done.length ? { sent: "partial", failedStepSent: failed } : { sent: failed });
+      e = commandPreconditionError(e, ctx);
       if (e instanceof FleetApiError && e.info.code === "virtual_key_missing") throw new FleetApiError({ ...e.info, hint: pairingHint(ctx) });
       if (e instanceof FleetApiError && e.info.code === "missing_scope") throw new FleetApiError({ ...e.info, hint: scopeHint(o.scope) });
       if (e instanceof FleetApiError && e.info.code === "invalid_command" && PROXY_NEWER_THAN_V041_COMMANDS.has(s.endpoint)) {

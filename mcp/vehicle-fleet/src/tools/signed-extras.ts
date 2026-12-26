@@ -16,7 +16,7 @@ import { SignedCommandError } from "../signed/crypto.js";
 import { SignedCommandClient, SignedPhaseError } from "../signed/client.js";
 import { encodeBoomboxAction, encodeDashcamSaveClipAction, VEHICLE_ACTION } from "../signed/messages.js";
 import type { ToolArgs, ToolContext } from "../context.js";
-import { bad, classifySendFailure, offlineVin, pairingHint, requireIntent, scopeHint } from "./commands.js";
+import { bad, classifySendFailure, offlineVin, commandPreconditionError, pairingHint, requireIntent, scopeHint } from "./commands.js";
 import { CONFIRM_PROPS, VIN_PROP } from "./schema.js";
 import type { ToolDef } from "./types.js";
 import { KEY_TEXT, keyAclWarning, keyCode, loadKey, signedClientOptions, statKey } from "./video.js";
@@ -150,7 +150,8 @@ async function runExtra(x: Extra, args: ToolArgs, ctx: ToolContext): Promise<Rec
     };
   } catch (e) {
     const phase = e instanceof SignedPhaseError ? e.phase : "command";
-    const inner = e instanceof SignedPhaseError ? e.inner : e;
+    let inner = e instanceof SignedPhaseError ? e.inner : e;
+    inner = commandPreconditionError(inner, ctx);
     if (inner instanceof FleetApiError) {
       if (inner.info.code === "virtual_key_missing") inner.info.hint = pairingHint(ctx);
       if (inner.info.code === "missing_scope") inner.info.hint = scopeHint("vehicle_cmds");
