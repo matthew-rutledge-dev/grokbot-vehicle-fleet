@@ -296,3 +296,91 @@ def test_gate_terms_unset_or_empty_means_no_terms(monkeypatch: pytest.MonkeyPatc
 def test_gate_terms_read_mixed_separators_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PUBLIC_GATE_TERMS", "example-brand\n host.example.com ,dummy-term")
     assert _gate_terms() == ["example-brand", "host.example.com", "dummy-term"]
+
+
+CHARGER = EXAMPLES / "dashboard-charger.yaml"
+
+
+def _charger_view() -> dict:
+    return yaml.safe_load(CHARGER.read_text(encoding="utf-8"))
+
+
+def _charger_cards() -> list[dict]:
+    return [card for section in _charger_view()["sections"] for card in _cards(section)]
+
+
+def test_charger_dashboard_parses_and_uses_placeholders() -> None:
+    text = CHARGER.read_text(encoding="utf-8")
+    view = yaml.safe_load(text)
+    assert view["type"] == "sections"
+    assert view["max_columns"] == 1
+    assert len(view["sections"]) == 3
+    for entity in ENTITY.findall(text):
+        if entity in NOT_ENTITIES:
+            continue
+        name = entity.split(".", 1)[1]
+        assert name.startswith(ALLOWED_PREFIXES), entity
+
+
+def test_charger_dashboard_is_read_only_core_cards() -> None:
+    types = {card.get("type") for card in _charger_cards()}
+    assert types <= {"grid", "heading", "tile", "history-graph", "statistics-graph", "logbook", "entities"}
+    for card in _charger_cards():
+        entity = card.get("entity", "")
+        assert not entity.startswith(("lock.", "switch.", "button.", "cover.", "climate.", "number.", "select.")), entity
+
+
+def test_charger_dashboard_order_top_to_bottom() -> None:
+    view = _charger_view()
+    headings = [section["cards"][0]["heading"] for section in view["sections"]]
+    assert headings == ["Live status", "Charging history", "Electrical & fault diagnostics"]
+
+    def entities(section: dict) -> set[str]:
+        found = set()
+        for card in _cards(section):
+            if "entity" in card:
+                found.add(card["entity"])
+            for item in card.get("entities", []) or []:
+                found.add(item if isinstance(item, str) else item["entity"])
+        return found
+
+    live, history, diagnostics = (entities(s) for s in view["sections"])
+    assert {
+        "sensor.example_wall_connector_charger_status",
+        "sensor.example_wall_connector_connected_vehicle",
+        "sensor.example_wall_connector_power",
+        "sensor.example_wall_connector_session_energy",
+        "sensor.example_wall_connector_last_session_energy",
+    } <= live
+    history_types = [card.get("type") for card in view["sections"][1]["cards"]]
+    assert history_types.index("history-graph") < history_types.index("statistics-graph") < history_types.index("logbook")
+    graph = next(c for c in view["sections"][1]["cards"] if c.get("type") == "history-graph")
+    assert graph["hours_to_show"] == 72
+    logbook = next(c for c in view["sections"][1]["cards"] if c.get("type") == "logbook")
+    assert logbook["entities"] == ["sensor.example_wall_connector_connected_vehicle"]
+    assert {
+        "sensor.tesla_wall_connector_phase_a_voltage",
+        "sensor.tesla_wall_connector_phase_a_current",
+        "sensor.tesla_wall_connector_phase_b_voltage",
+        "sensor.tesla_wall_connector_phase_b_current",
+        "sensor.tesla_wall_connector_grid_voltage",
+        "sensor.tesla_wall_connector_grid_frequency",
+        "sensor.tesla_wall_connector_mcu_temperature",
+        "sensor.tesla_wall_connector_pcb_temperature",
+        "sensor.example_wall_connector_fault_state",
+        "sensor.example_wall_connector_charger_status",
+        "binary_sensor.example_wall_connector_fault",
+        "sensor.example_wall_connector_last_session_vehicle",
+    } <= diagnostics
+    assert "sensor.example_wall_connector_session_energy" in history
+
+
+def test_charger_dashboard_has_no_private_text() -> None:
+    text = CHARGER.read_text(encoding="utf-8")
+    assert not VIN.search(text)
+    assert "'vin'" not in text and '"vin"' not in text
+    for label, pattern in (("URL", URL), ("IP", IP), ("hostname", HOSTNAME)):
+        assert not pattern.search(text), label
+    terms = _gate_terms()
+    if terms:
+        assert not _found_terms(text, terms), "charger dashboard contains a configured gate term"

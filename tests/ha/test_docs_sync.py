@@ -30,7 +30,11 @@ from .test_wall_connector import mock_energy
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 EXAMPLES = DOCS / "examples"
-DASHBOARDS = (EXAMPLES / "dashboard.yaml", EXAMPLES / "dashboard-glass.yaml")
+DASHBOARDS = (
+    EXAMPLES / "dashboard.yaml",
+    EXAMPLES / "dashboard-glass.yaml",
+    EXAMPLES / "dashboard-charger.yaml",
+)
 ASSIST_SCRIPTS = EXAMPLES / "assist-prep-scripts.yaml"
 ASSIST_USER_SCRIPTS = ("vehicle_preheat", "vehicle_max_defrost", "vehicle_cool_down")
 ASSIST_HELPER_SCRIPT = "vehicle_prep_notify_when_ready"
@@ -170,6 +174,7 @@ def test_example_dashboards_and_theme_are_linked(doc: str) -> None:
         "docs/examples/dashboard.yaml",
         "docs/examples/dashboard-glass.yaml",
         "docs/examples/themes/vehicle_fleet_glass.yaml",
+        "docs/examples/dashboard-charger.yaml",
     }
     resolved = set()
     for t in targets:
@@ -345,7 +350,7 @@ def _card_entities(card: dict) -> list[str]:
 async def test_example_dashboards_chart_home_wall_connector_energy_from_local_statistics(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, path: Path
 ) -> None:
-    """Both examples chart home Wall Connector energy per day from local statistics."""
+    """Every example charts home Wall Connector energy per day from local statistics."""
     view = yaml.safe_load(path.read_text(encoding="utf-8"))
     charts = [
         card

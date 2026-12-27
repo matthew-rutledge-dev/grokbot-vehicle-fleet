@@ -314,7 +314,7 @@ When an alert needs an action, the agent comes back through this plugin's confir
 - Commands (lock, climate, trunk and frunk, charge port door, windows, Sentry, charging, flash, honk, HomeLink, Wake) exist only after you enable them in the options and set your `tesla-http-proxy` URL. No automations, blueprints or geofence actions are shipped; don't wire the command entities into automations.
 - Entity keys and units mirror HA core's `tesla_fleet` so entity ids can match; see the migration guide.
 
-Setup, cost estimate and entity list: [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md). Migration: [docs/HA-MIGRATION.md](docs/HA-MIGRATION.md). Example dashboard: [docs/examples/dashboard.yaml](docs/examples/dashboard.yaml). Since 0.9.16 both example dashboards put temperature, climate and the prep scripts at the top, then the daily controls (lock, trunk, frunk, charge port door, windows, Sentry, charging, horn, lights, HomeLink, wake), then battery, range and charging, with status and diagnostics at the bottom. Voice and Assist prep scripts (preheat, max defrost, cool down, with a ready notification): [docs/examples/assist-prep-scripts.yaml](docs/examples/assist-prep-scripts.yaml).
+Setup, cost estimate and entity list: [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md). Migration: [docs/HA-MIGRATION.md](docs/HA-MIGRATION.md). Example dashboard: [docs/examples/dashboard.yaml](docs/examples/dashboard.yaml). Standalone Home Wall Connector / charger view: [docs/examples/dashboard-charger.yaml](docs/examples/dashboard-charger.yaml). Since 0.9.16 both example dashboards put temperature, climate and the prep scripts at the top, then the daily controls (lock, trunk, frunk, charge port door, windows, Sentry, charging, horn, lights, HomeLink, wake), then battery, range and charging, with status and diagnostics at the bottom. Voice and Assist prep scripts (preheat, max defrost, cool down, with a ready notification): [docs/examples/assist-prep-scripts.yaml](docs/examples/assist-prep-scripts.yaml).
 
 ### Charging history card
 
@@ -373,6 +373,10 @@ series:
 ![Static mock of the glass dashboard with placeholder data](docs/examples/dashboard-glass-preview.png)
 
 The picture is a mock with placeholder data, not a Home Assistant screenshot.
+
+### Charger dashboard (standalone)
+
+[docs/examples/dashboard-charger.yaml](docs/examples/dashboard-charger.yaml) is a read-only view for the home Wall Connector alone, as its own dashboard view. It uses core Home Assistant cards only and works with or without the glass theme. It is one column, top to bottom: **Live status** (charger status, plugged-in car, charging power, energy added this session, last charge), **Charging history** (a 3-day power and car graph, the 30-day Home Wall Connector bar chart from Home Assistant's local long-term statistics, and a "Who charged" logbook) and **Electrical & fault diagnostics** (fault and fault code, plus phase volts and amps, grid volts and frequency, and controller and circuit board temperatures from the local Wall Connector integration; delete those rows if you do not use it). Replace `example_wall_connector` with your Wall Connector device name.
 
 ## Roadmap
 

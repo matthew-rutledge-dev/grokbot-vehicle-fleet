@@ -1,0 +1,184 @@
+# Example standalone Home Wall Connector / charger dashboard view for the
+# vehicle_fleet integration.
+# Placeholder ids: replace "example_wall_connector" with your Wall Connector
+# device name.
+# Core cards only, no HACS card needed. Works with or without the glass theme
+# in docs/examples/themes/vehicle_fleet_glass.yaml. Add it as its own view
+# (for example next to the Tesla view) in a dashboard's raw configuration.
+#
+#  * Read-only: this view has no command tiles and sends nothing to the car
+#    or the charger.
+#  * The electrical details come from the local Wall Connector integration
+#    (the local Wall Connector rows listed below). Delete those rows if you do not use it.
+#  * The VIN is shown as its last 6 characters only.
+#  * One column, top to bottom:
+#    1. Live status                 (charger status, plugged-in car, power,
+#                                    energy added this session, last charge)
+#    2. Charging history            (3-day power and car graph, 30-day home
+#                                    charging bar chart, who charged logbook)
+#    3. Electrical & fault diagnostics (phase volts/amps, grid volts/frequency,
+#                                    temperatures, fault code, charger status,
+#                                    fault, last session car)
+title: Home charger
+path: home-charger
+icon: mdi:ev-station
+type: sections
+max_columns: 1
+sections:
+# 1. Live status -------------------------------------------------------------
+- type: grid
+  cards:
+  - type: heading
+    heading: Live status
+    heading_style: title
+    icon: mdi:ev-plug-tesla
+    badges:
+    - type: entity
+      entity: sensor.example_wall_connector_status
+      show_state: true
+      show_icon: false
+  - type: tile
+    entity: sensor.example_wall_connector_charger_status
+    name: Charger status
+    icon: mdi:ev-station
+    grid_options:
+      columns: 12
+  - type: tile
+    entity: sensor.example_wall_connector_connected_vehicle
+    name: Plugged-in car
+    icon: mdi:car-electric
+    color: green
+    tap_action:
+      action: more-info
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: sensor.example_wall_connector_connected_vehicle
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: sensor.example_wall_connector_connected_vehicle
+    name: No car plugged in
+    icon: mdi:ev-plug-type2
+    color: grey
+    hide_state: true
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: sensor.example_wall_connector_connected_vehicle
+      state:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: sensor.example_wall_connector_power
+    name: Charging power
+    grid_options:
+      columns: 6
+  - type: tile
+    entity: sensor.example_wall_connector_session_energy
+    name: Energy added this session
+    icon: mdi:battery-plus
+    grid_options:
+      columns: 6
+  - type: tile
+    entity: sensor.example_wall_connector_last_session_energy
+    name: Last charge
+    icon: mdi:history
+    state_content:
+    - state
+    - vin_last6
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: sensor.example_wall_connector_last_session_energy
+      state_not:
+      - unavailable
+      - unknown
+# 2. Charging history --------------------------------------------------------
+- type: grid
+  cards:
+  - type: heading
+    heading: Charging history
+    heading_style: title
+    icon: mdi:chart-bar
+  - type: history-graph
+    title: Charging history (3 days)
+    hours_to_show: 72
+    entities:
+    - entity: sensor.example_wall_connector_power
+      name: Power
+    - entity: sensor.example_wall_connector_connected_vehicle
+      name: Car
+  # Home Wall Connector charging, per day for the last 30 days (the history
+  # graph above shows the last 3 days of power). This reads Home Assistant's
+  # local long-term statistics (zero extra paid Tesla API calls) and covers home
+  # charging, which Tesla's public/Supercharger charging-history API leaves out.
+  # Session energy is total_increasing and resets at each plug-in, so the daily
+  # "change" is the energy delivered at home that day. Hidden when there is no
+  # Wall Connector (the sensor is missing or unavailable).
+  - type: statistics-graph
+    title: Home charging energy per day (30 days)
+    chart_type: bar
+    period: day
+    days_to_show: 30
+    stat_types:
+    - change
+    entities:
+    - entity: sensor.example_wall_connector_session_energy
+      name: Home charging
+    visibility:
+    - condition: state
+      entity: sensor.example_wall_connector_session_energy
+      state_not: unavailable
+  - type: logbook
+    title: Who charged (3 days)
+    hours_to_show: 72
+    entities:
+    - sensor.example_wall_connector_connected_vehicle
+# 3. Electrical & fault diagnostics ------------------------------------------
+- type: grid
+  cards:
+  - type: heading
+    heading: Electrical & fault diagnostics
+    heading_style: title
+    icon: mdi:flash
+  - type: tile
+    entity: binary_sensor.example_wall_connector_fault
+    name: Fault
+    grid_options:
+      columns: 6
+  - type: tile
+    entity: sensor.example_wall_connector_fault_state
+    name: Fault code
+    grid_options:
+      columns: 6
+  # Electrical details from the local Wall Connector integration. Delete these
+  # rows if you do not use it.
+  - type: entities
+    title: Charger electrical details
+    state_color: false
+    entities:
+    - entity: sensor.tesla_wall_connector_phase_a_voltage
+      name: Phase A volts
+    - entity: sensor.tesla_wall_connector_phase_a_current
+      name: Phase A amps
+    - entity: sensor.tesla_wall_connector_phase_b_voltage
+      name: Phase B volts
+    - entity: sensor.tesla_wall_connector_phase_b_current
+      name: Phase B amps
+    - entity: sensor.tesla_wall_connector_grid_voltage
+      name: Grid volts
+    - entity: sensor.tesla_wall_connector_grid_frequency
+      name: Grid frequency
+    - entity: sensor.tesla_wall_connector_mcu_temperature
+      name: Controller temperature
+    - entity: sensor.tesla_wall_connector_pcb_temperature
+      name: Circuit board temperature
+    - entity: sensor.example_wall_connector_charger_status
+      name: Charger status
+    - entity: sensor.example_wall_connector_last_session_vehicle
+      name: Last session car (last 6)
