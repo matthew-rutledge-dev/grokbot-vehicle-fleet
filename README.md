@@ -311,10 +311,10 @@ When an alert needs an action, the agent comes back through this plugin's confir
 - Each poll reads the vehicle summary first (never wakes the car) and makes the billed `vehicle_data` read only when the car is already online. Asleep or offline: no data read; sensors keep their last values and a data-age sensor shows when they were read. Default interval 15 minutes, minimum 5.
 - It never wakes the car on its own; the only wake is a Wake button you press.
 - Location is on by default, with an opt-out in the options.
-- Commands (lock, climate, trunk and frunk, Sentry, charging, flash, honk, HomeLink, Wake) exist only after you enable them in the options and set your `tesla-http-proxy` URL. No automations, blueprints or geofence actions are shipped; don't wire the command entities into automations.
+- Commands (lock, climate, trunk and frunk, charge port door, windows, Sentry, charging, flash, honk, HomeLink, Wake) exist only after you enable them in the options and set your `tesla-http-proxy` URL. No automations, blueprints or geofence actions are shipped; don't wire the command entities into automations.
 - Entity keys and units mirror HA core's `tesla_fleet` so entity ids can match; see the migration guide.
 
-Setup, cost estimate and entity list: [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md). Migration: [docs/HA-MIGRATION.md](docs/HA-MIGRATION.md). Example dashboard: [docs/examples/dashboard.yaml](docs/examples/dashboard.yaml). Voice and Assist prep scripts (preheat, max defrost, cool down, with a ready notification): [docs/examples/assist-prep-scripts.yaml](docs/examples/assist-prep-scripts.yaml).
+Setup, cost estimate and entity list: [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md). Migration: [docs/HA-MIGRATION.md](docs/HA-MIGRATION.md). Example dashboard: [docs/examples/dashboard.yaml](docs/examples/dashboard.yaml). Since 0.9.16 both example dashboards put temperature, climate and the prep scripts at the top, then the daily controls (lock, trunk, frunk, charge port door, windows, Sentry, charging, horn, lights, HomeLink, wake), then battery, range and charging, with status and diagnostics at the bottom. Voice and Assist prep scripts (preheat, max defrost, cool down, with a ready notification): [docs/examples/assist-prep-scripts.yaml](docs/examples/assist-prep-scripts.yaml).
 
 ### Charging history card
 
@@ -376,7 +376,7 @@ The picture is a mock with placeholder data, not a Home Assistant screenshot.
 
 ## Roadmap
 
-- Home Assistant integration: energy-site entities, navigation, more command entities, and a Marketplace release. See `BACKLOG.md`.
+- Home Assistant integration: energy-site entities, navigation, and a Marketplace release. See `BACKLOG.md`.
 
 ## Development
 

@@ -11,12 +11,416 @@
 #  * The Wall Connector section needs the local Wall Connector integration for
 #    the electrical details card; delete that card if you do not use it.
 #  * The VIN is shown as its last 6 characters only.
+#  * Order (0.9.16), top to bottom: Climate & prep (temperature, heaters, prep
+#    scripts), Daily controls (lock, trunks, charge port door, windows, Sentry,
+#    charging, horn, lights, HomeLink, wake), the car overview (battery, range),
+#    Charging, charging history and the home charger (30-day chart), then
+#    Location, Doors, windows & tires, and Tesla API usage.
 title: Tesla
 path: tesla
 icon: mdi:car-electric
 type: sections
 max_columns: 3
 sections:
+- type: grid
+  cards:
+  - type: heading
+    heading: Climate & prep
+    heading_style: title
+    icon: mdi:air-conditioner
+  # The "Commands not available" note is shown when lock.<car>_lock is missing or
+  # unavailable. That lock exists only when commands are enabled, so this means
+  # commands are off or unavailable (it can also show briefly if the lock is
+  # unavailable for another reason).
+  - type: markdown
+    content: <ha-icon icon="mdi:air-conditioner"></ha-icon> **Climate & seats**<br>Commands not available (off or unavailable)
+    tap_action:
+      action: none
+    hold_action:
+      action: none
+    visibility:
+    - condition: state
+      entity: lock.example_car_lock
+      state:
+      - unavailable
+      - unknown
+  - type: thermostat
+    entity: climate.example_car_climate
+    name: Cabin climate
+    features:
+    - type: climate-hvac-modes
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: climate.example_car_climate
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: sensor.example_car_inside_temperature
+    name: Inside
+    grid_options:
+      columns: 6
+  - type: tile
+    entity: sensor.example_car_outside_temperature
+    name: Outside
+    grid_options:
+      columns: 6
+  - type: tile
+    entity: switch.example_car_defrost
+    name: Max defrost
+    icon: mdi:car-defrost-front
+    tap_action:
+      action: toggle
+      confirmation:
+        text: Turn max defrost on or off?
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: switch.example_car_defrost
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: switch.example_car_steering_wheel_heater
+    name: Steering wheel heat
+    icon: mdi:steering
+    tap_action:
+      action: toggle
+      confirmation:
+        text: Turn the steering wheel heater on or off?
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: switch.example_car_steering_wheel_heater
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: climate.example_car_cabin_overheat_protection
+    name: Cabin overheat protection
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: climate.example_car_cabin_overheat_protection
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: select.example_car_seat_heater_front_left
+    name: Front left seat
+    icon: mdi:car-seat-heater
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: select.example_car_seat_heater_front_left
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: select.example_car_seat_heater_front_right
+    name: Front right seat
+    icon: mdi:car-seat-heater
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: select.example_car_seat_heater_front_right
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: select.example_car_seat_heater_rear_left
+    name: Rear left seat
+    icon: mdi:car-seat-heater
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: select.example_car_seat_heater_rear_left
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: select.example_car_seat_heater_rear_right
+    name: Rear right seat
+    icon: mdi:car-seat-heater
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: select.example_car_seat_heater_rear_right
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: select.example_car_seat_heater_rear_center
+    name: Rear middle seat
+    icon: mdi:car-seat-heater
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: select.example_car_seat_heater_rear_center
+      state_not:
+      - unavailable
+      - unknown
+  # Optional prep scripts from assist-prep-scripts.yaml (preheat, max defrost,
+  # cool down). Hidden when the scripts are not installed.
+  - type: tile
+    entity: script.vehicle_preheat
+    name: Preheat
+    icon: mdi:heat-wave
+    tap_action:
+      action: perform-action
+      perform_action: script.vehicle_preheat
+    grid_options:
+      columns: 4
+    visibility:
+    - condition: state
+      entity: script.vehicle_preheat
+      state_not: unavailable
+  - type: tile
+    entity: script.vehicle_max_defrost
+    name: Max defrost prep
+    icon: mdi:snowflake-melt
+    tap_action:
+      action: perform-action
+      perform_action: script.vehicle_max_defrost
+    grid_options:
+      columns: 4
+    visibility:
+    - condition: state
+      entity: script.vehicle_max_defrost
+      state_not: unavailable
+  - type: tile
+    entity: script.vehicle_cool_down
+    name: Cool down
+    icon: mdi:snowflake
+    tap_action:
+      action: perform-action
+      perform_action: script.vehicle_cool_down
+    grid_options:
+      columns: 4
+    visibility:
+    - condition: state
+      entity: script.vehicle_cool_down
+      state_not: unavailable
+- type: grid
+  cards:
+  - type: heading
+    heading: Daily controls
+    heading_style: title
+    icon: mdi:gesture-tap-button
+  - type: markdown
+    content: Every tap asks first. Commands only work while the car is awake.
+    visibility:
+    - condition: state
+      entity: lock.example_car_lock
+      state_not:
+      - unavailable
+      - unknown
+  # The "Commands not available" note is shown when lock.<car>_lock is missing or
+  # unavailable. That lock exists only when commands are enabled, so this means
+  # commands are off or unavailable (it can also show briefly if the lock is
+  # unavailable for another reason).
+  - type: markdown
+    content: <ha-icon icon="mdi:gesture-tap-button"></ha-icon> **Daily controls**<br>Commands not available (off or unavailable)
+    tap_action:
+      action: none
+    hold_action:
+      action: none
+    visibility:
+    - condition: state
+      entity: lock.example_car_lock
+      state:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: button.example_car_wake
+    name: Wake car
+    icon: mdi:alarm
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.example_car_wake
+      confirmation:
+        text: Wake the car? This is billed as a wake call.
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: button.example_car_wake
+      state_not: unavailable
+  - type: tile
+    entity: lock.example_car_lock
+    name: Lock / unlock
+    icon: mdi:car-key
+    tap_action:
+      action: toggle
+      confirmation:
+        text: Lock or unlock the car?
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: lock.example_car_lock
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: button.example_car_homelink
+    name: Garage door (HomeLink)
+    icon: mdi:garage
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.example_car_homelink
+      confirmation:
+        text: Open or close the garage door through the car? Only works when the car is home and awake.
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: button.example_car_homelink
+      state_not: unavailable
+  - type: tile
+    entity: button.example_car_flash_lights
+    name: Flash lights
+    icon: mdi:car-light-high
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.example_car_flash_lights
+      confirmation:
+        text: Flash the lights?
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: button.example_car_flash_lights
+      state_not: unavailable
+  - type: tile
+    entity: button.example_car_honk_horn
+    name: Honk horn
+    icon: mdi:bullhorn
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.example_car_honk_horn
+      confirmation:
+        text: Honk the horn?
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: button.example_car_honk_horn
+      state_not: unavailable
+  - type: tile
+    entity: switch.example_car_sentry_mode
+    name: Sentry mode
+    icon: mdi:cctv
+    tap_action:
+      action: toggle
+      confirmation:
+        text: Turn Sentry mode on or off?
+    grid_options:
+      columns: 12
+    visibility:
+    - condition: state
+      entity: switch.example_car_sentry_mode
+      state_not:
+      - unavailable
+      - unknown
+  # Trunk and frunk covers (0.9.13). Tapping opens the cover controls, so you
+  # still have to click Open or Close there; a tap does not act right away.
+  - type: tile
+    entity: cover.example_car_trunk
+    name: Trunk
+    icon: mdi:car-back
+    tap_action:
+      action: more-info
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: cover.example_car_trunk
+      state_not: unavailable
+  - type: tile
+    entity: cover.example_car_frunk
+    name: Frunk
+    icon: mdi:car
+    tap_action:
+      action: more-info
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: cover.example_car_frunk
+      state_not: unavailable
+  # Charge port door and windows covers (0.9.16). Tapping opens the cover
+  # controls. Open on the windows cover vents the windows; close closes all.
+  - type: tile
+    entity: cover.example_car_charge_port_door
+    name: Charge port door
+    icon: mdi:ev-plug-tesla
+    tap_action:
+      action: more-info
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: cover.example_car_charge_port_door
+      state_not: unavailable
+  - type: tile
+    entity: cover.example_car_windows
+    name: Windows (vent / close)
+    icon: mdi:car-door
+    tap_action:
+      action: more-info
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: cover.example_car_windows
+      state_not: unavailable
+  - type: tile
+    entity: switch.example_car_charge
+    name: Start / stop charging
+    icon: mdi:ev-plug-tesla
+    tap_action:
+      action: toggle
+      confirmation:
+        text: Start or stop charging the car?
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: switch.example_car_charge
+      state_not:
+      - unavailable
+      - unknown
+  - type: tile
+    entity: number.example_car_charge_limit
+    name: Charge limit
+    icon: mdi:battery-lock
+    grid_options:
+      columns: 6
+    visibility:
+    - condition: state
+      entity: number.example_car_charge_limit
+      state_not:
+      - unavailable
+      - unknown
 - type: grid
   cards:
   - type: heading
@@ -545,152 +949,6 @@ sections:
 - type: grid
   cards:
   - type: heading
-    heading: Climate & seats
-    heading_style: title
-    icon: mdi:air-conditioner
-  # The "Commands not available" note is shown when lock.<car>_lock is missing or
-  # unavailable. That lock exists only when commands are enabled, so this means
-  # commands are off or unavailable (it can also show briefly if the lock is
-  # unavailable for another reason).
-  - type: markdown
-    content: <ha-icon icon="mdi:air-conditioner"></ha-icon> **Climate & seats**<br>Commands not available (off or unavailable)
-    tap_action:
-      action: none
-    hold_action:
-      action: none
-    visibility:
-    - condition: state
-      entity: lock.example_car_lock
-      state:
-      - unavailable
-      - unknown
-  - type: tile
-    entity: climate.example_car_climate
-    name: Cabin climate
-    grid_options:
-      columns: 12
-    visibility:
-    - condition: state
-      entity: climate.example_car_climate
-      state_not:
-      - unavailable
-      - unknown
-  - type: tile
-    entity: sensor.example_car_inside_temperature
-    name: Inside
-    grid_options:
-      columns: 6
-  - type: tile
-    entity: sensor.example_car_outside_temperature
-    name: Outside
-    grid_options:
-      columns: 6
-  - type: tile
-    entity: switch.example_car_defrost
-    name: Max defrost
-    icon: mdi:car-defrost-front
-    tap_action:
-      action: toggle
-      confirmation:
-        text: Turn max defrost on or off?
-    grid_options:
-      columns: 6
-    visibility:
-    - condition: state
-      entity: switch.example_car_defrost
-      state_not:
-      - unavailable
-      - unknown
-  - type: tile
-    entity: switch.example_car_steering_wheel_heater
-    name: Steering wheel heat
-    icon: mdi:steering
-    tap_action:
-      action: toggle
-      confirmation:
-        text: Turn the steering wheel heater on or off?
-    grid_options:
-      columns: 6
-    visibility:
-    - condition: state
-      entity: switch.example_car_steering_wheel_heater
-      state_not:
-      - unavailable
-      - unknown
-  - type: tile
-    entity: climate.example_car_cabin_overheat_protection
-    name: Cabin overheat protection
-    grid_options:
-      columns: 12
-    visibility:
-    - condition: state
-      entity: climate.example_car_cabin_overheat_protection
-      state_not:
-      - unavailable
-      - unknown
-  - type: tile
-    entity: select.example_car_seat_heater_front_left
-    name: Front left seat
-    icon: mdi:car-seat-heater
-    grid_options:
-      columns: 6
-    visibility:
-    - condition: state
-      entity: select.example_car_seat_heater_front_left
-      state_not:
-      - unavailable
-      - unknown
-  - type: tile
-    entity: select.example_car_seat_heater_front_right
-    name: Front right seat
-    icon: mdi:car-seat-heater
-    grid_options:
-      columns: 6
-    visibility:
-    - condition: state
-      entity: select.example_car_seat_heater_front_right
-      state_not:
-      - unavailable
-      - unknown
-  - type: tile
-    entity: select.example_car_seat_heater_rear_left
-    name: Rear left seat
-    icon: mdi:car-seat-heater
-    grid_options:
-      columns: 6
-    visibility:
-    - condition: state
-      entity: select.example_car_seat_heater_rear_left
-      state_not:
-      - unavailable
-      - unknown
-  - type: tile
-    entity: select.example_car_seat_heater_rear_right
-    name: Rear right seat
-    icon: mdi:car-seat-heater
-    grid_options:
-      columns: 6
-    visibility:
-    - condition: state
-      entity: select.example_car_seat_heater_rear_right
-      state_not:
-      - unavailable
-      - unknown
-  - type: tile
-    entity: select.example_car_seat_heater_rear_center
-    name: Rear middle seat
-    icon: mdi:car-seat-heater
-    grid_options:
-      columns: 6
-    visibility:
-    - condition: state
-      entity: select.example_car_seat_heater_rear_center
-      state_not:
-      - unavailable
-      - unknown
-- type: grid
-  cards:
-  - type: heading
     heading: Doors, windows & tires
     heading_style: title
     icon: mdi:car-door
@@ -787,162 +1045,6 @@ sections:
       name: Rear left
     - entity: sensor.example_car_tire_pressure_rear_right
       name: Rear right
-- type: grid
-  cards:
-  - type: heading
-    heading: Controls
-    heading_style: title
-    icon: mdi:gesture-tap-button
-  - type: markdown
-    content: Every tap asks first. Commands only work while the car is awake.
-    visibility:
-    - condition: state
-      entity: lock.example_car_lock
-      state_not:
-      - unavailable
-      - unknown
-  # The "Commands not available" note is shown when lock.<car>_lock is missing or
-  # unavailable. That lock exists only when commands are enabled, so this means
-  # commands are off or unavailable (it can also show briefly if the lock is
-  # unavailable for another reason).
-  - type: markdown
-    content: <ha-icon icon="mdi:gesture-tap-button"></ha-icon> **Controls**<br>Commands not available (off or unavailable)
-    tap_action:
-      action: none
-    hold_action:
-      action: none
-    visibility:
-    - condition: state
-      entity: lock.example_car_lock
-      state:
-      - unavailable
-      - unknown
-  - type: tile
-    entity: button.example_car_wake
-    name: Wake car
-    icon: mdi:alarm
-    tap_action:
-      action: perform-action
-      perform_action: button.press
-      target:
-        entity_id: button.example_car_wake
-      confirmation:
-        text: Wake the car? This is billed as a wake call.
-    grid_options:
-      columns: 6
-    visibility:
-    - condition: state
-      entity: button.example_car_wake
-      state_not: unavailable
-  - type: tile
-    entity: lock.example_car_lock
-    name: Lock / unlock
-    icon: mdi:car-key
-    tap_action:
-      action: toggle
-      confirmation:
-        text: Lock or unlock the car?
-    grid_options:
-      columns: 6
-    visibility:
-    - condition: state
-      entity: lock.example_car_lock
-      state_not:
-      - unavailable
-      - unknown
-  - type: tile
-    entity: button.example_car_homelink
-    name: Garage door (HomeLink)
-    icon: mdi:garage
-    tap_action:
-      action: perform-action
-      perform_action: button.press
-      target:
-        entity_id: button.example_car_homelink
-      confirmation:
-        text: Open or close the garage door through the car? Only works when the car is home and awake.
-    grid_options:
-      columns: 12
-    visibility:
-    - condition: state
-      entity: button.example_car_homelink
-      state_not: unavailable
-  - type: tile
-    entity: button.example_car_flash_lights
-    name: Flash lights
-    icon: mdi:car-light-high
-    tap_action:
-      action: perform-action
-      perform_action: button.press
-      target:
-        entity_id: button.example_car_flash_lights
-      confirmation:
-        text: Flash the lights?
-    grid_options:
-      columns: 6
-    visibility:
-    - condition: state
-      entity: button.example_car_flash_lights
-      state_not: unavailable
-  - type: tile
-    entity: button.example_car_honk_horn
-    name: Honk horn
-    icon: mdi:bullhorn
-    tap_action:
-      action: perform-action
-      perform_action: button.press
-      target:
-        entity_id: button.example_car_honk_horn
-      confirmation:
-        text: Honk the horn?
-    grid_options:
-      columns: 6
-    visibility:
-    - condition: state
-      entity: button.example_car_honk_horn
-      state_not: unavailable
-  - type: tile
-    entity: switch.example_car_sentry_mode
-    name: Sentry mode
-    icon: mdi:cctv
-    tap_action:
-      action: toggle
-      confirmation:
-        text: Turn Sentry mode on or off?
-    grid_options:
-      columns: 12
-    visibility:
-    - condition: state
-      entity: switch.example_car_sentry_mode
-      state_not:
-      - unavailable
-      - unknown
-  # Trunk and frunk covers (0.9.13). Tapping opens the cover controls, so you
-  # still have to click Open or Close there; a tap does not act right away.
-  - type: tile
-    entity: cover.example_car_trunk
-    name: Trunk
-    icon: mdi:car-back
-    tap_action:
-      action: more-info
-    grid_options:
-      columns: 6
-    visibility:
-    - condition: state
-      entity: cover.example_car_trunk
-      state_not: unavailable
-  - type: tile
-    entity: cover.example_car_frunk
-    name: Frunk
-    icon: mdi:car
-    tap_action:
-      action: more-info
-    grid_options:
-      columns: 6
-    visibility:
-    - condition: state
-      entity: cover.example_car_frunk
-      state_not: unavailable
 - type: grid
   cards:
   - type: heading

@@ -14,7 +14,7 @@ Placeholders below: device `example_car`, VIN `5YJ000000EXAMPLE`.
 1. **Stop the old poller.** Only one integration should poll a vehicle (rate limits are per vehicle across all apps). In the old integration, disable the vehicle's device or the config entry's polling.
 2. **Rename the old entity ids out of the way.** For each old vehicle entity, change its entity id with a `_legacy` suffix (Settings → Entities → entity → settings), for example `sensor.example_car_battery_level` → `sensor.example_car_battery_level_legacy`. History stays with the renamed entity. If Home Assistant offers to update references in dashboards or automations, decline: the new entity takes over the old id.
 3. **Install and set up `vehicle_fleet`** (see [HOME-ASSISTANT.md](HOME-ASSISTANT.md)). Keep the same device name as before, so the new entity ids match the old ones.
-4. **Verify** every id on your saved list resolves again (Developer tools → States). Ids the new integration does not have (energy sites, covers, keyless driving, boombox and others outside v1) stay with `_legacy` or go away.
+4. **Verify** every id on your saved list resolves again (Developer tools → States). Ids the new integration does not have (energy sites, keyless driving, boombox and others outside v1) stay with `_legacy` or go away.
 5. Long-term statistics: the new sensor gets the same entity id, so the recorder continues the same statistic when the unit and state class match (they mirror core). If Home Assistant flags a statistics issue, fix it in Developer tools → Statistics.
 
 ## Rollback
@@ -59,7 +59,7 @@ These match HA core `tesla_fleet` keys, translation keys and native units, so wi
 | `binary_sensor.example_car_user_present` | `vehicle_state_is_user_present` |
 | `update.example_car_update` | `vehicle_state_software_update_status` (read-only; no install) |
 
-Ids the new integration still does not have (covers, steering wheel heat-level select, keyless driving, boombox and others) stay with `_legacy` or can be rewritten; frunk, trunk, windows, charge port door and charge-limit already exist here as binary sensors / a charge-limit sensor. The old charge-port entity was a cover; remapping it uses `binary_sensor.example_car_charge_port_door`.
+Ids the new integration still does not have (steering wheel heat-level select, keyless driving, boombox and others) stay with `_legacy` or can be rewritten; frunk, trunk, windows, charge port door and charge-limit also exist here as binary sensors / a charge-limit sensor. The trunk, frunk, charge port door and windows covers exist here too, with commands enabled (see below), so an old cover can keep its id.
 
 ## Command entity ids added in 0.8.6
 
@@ -76,3 +76,14 @@ Only with commands enabled. These match HA core `tesla_fleet` keys, platforms, t
 | `select.example_car_seat_heater_third_row_left` / `_third_row_right` | `climate_state_seat_heater_third_row_left` / `_right` (disabled by default, as in core) |
 
 Different from core: the steering wheel heater is `switch.example_car_steering_wheel_heater` (key `climate_state_steering_wheel_heater`, on/off), not core's `select.example_car_steering_wheel_heater` heat-level select. Point that card at the switch. Keyless driving (`button.example_car_keyless_driving`) and fart (`button.example_car_play_fart`) have no replacement and stay unsupported.
+
+## Cover entity ids (0.9.13 and 0.9.16)
+
+Only with commands enabled. Same keys and names as HA core `tesla_fleet` (placeholder device `example_car`):
+
+| Entity id | Key (`unique_id` = `{vin}-{key}`) | Since |
+|---|---|---|
+| `cover.example_car_trunk` | `vehicle_state_rt` | 0.9.13 |
+| `cover.example_car_frunk` | `vehicle_state_ft` | 0.9.13 |
+| `cover.example_car_charge_port_door` | `charge_state_charge_port_door_open` | 0.9.16 |
+| `cover.example_car_windows` | `windows` | 0.9.16 |
