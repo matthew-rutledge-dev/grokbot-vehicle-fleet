@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.16
+
+Charge port door and window covers for Home Assistant, and example dashboards reorganized with temperature and daily controls at the top. No MCP tool changes, no wakes.
+
+Home Assistant:
+- **Charge port door cover.** `cover.<car>_charge_port_door` (device class door, open and close) sends `charge_port_door_open` / `charge_port_door_close`. Closed when `charge_state.charge_port_door_open` is false, open when true, unknown when not reported.
+- **Windows cover.** `cover.<car>_windows` (device class window) sends `window_control` with `vent` for open and `close` for close. Open when any reported window is above 0, closed when all reported windows are 0, unknown when none is reported. `lat`/`lon` are the car's last known coordinates from the regular poll, or `0`/`0` when location is off or they are missing; no extra read.
+- Both covers use the same keys and names as core `tesla_fleet`, exist only when commands are enabled, check the car is already online and never wake it. After an accepted command the state is updated without an extra read; a refused command leaves it unchanged.
+- **Example dashboards.** `docs/examples/dashboard.yaml` and `docs/examples/dashboard-glass.yaml` are ordered top to bottom: Temperature, climate & prep (cabin climate thermostat, temperatures, defrost, steering wheel and seat heaters, optional Assist prep script tiles); Daily controls (lock, trunk, frunk, charge port door, windows, Sentry mode, charging switch, charge limit and current, horn, flash lights, HomeLink, wake); Battery, range & charging (charging history and the 30-day home Wall Connector chart); Status & diagnostics (doors, windows, tires, location, data age, software update, Fleet API usage). The plain example now also shows the climate, temperature, charging, Sentry, horn, flash lights, door, window, tire and location entities it left out before.
+- **Docs.** Entity lists, the Voice & Assist section (windows and charge port door, aliases) and the dashboard notes in `README.md` and `docs/HOME-ASSISTANT.md` are updated.
+
 ## 0.9.15
 
 MCP server fixes for newer tesla-http-proxy builds and charging history filters. No Home Assistant runtime changes; the integration version only follows the release.

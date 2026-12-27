@@ -337,6 +337,12 @@
       },
       "vehicle_state_rt": {
         "name": "Trunk"
+      },
+      "charge_state_charge_port_door_open": {
+        "name": "Charge port door"
+      },
+      "windows": {
+        "name": "Windows"
       }
     },
     "lock": {

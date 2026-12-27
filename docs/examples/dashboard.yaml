@@ -1,67 +1,321 @@
 # Example dashboard for the vehicle_fleet integration.
-# Placeholder entity ids: replace "example_car" with your car's device name.
+# Placeholder entity ids: replace "example_car" with your car's device name
+# (and "example_wall_connector" with your Wall Connector device name).
 # Command entities (lock, climate, cover, number, select, switch, button) exist only
 # when commands are enabled in the
 # integration options. Every command tile asks for confirmation; do not move
 # these actions into automations.
+#
+# Layout, top to bottom:
+#   1. Temperature, climate & prep   (cabin climate, temperatures, defrost,
+#                                    steering wheel and seat heaters, prep scripts)
+#   2. Daily controls               (lock, trunk, frunk, charge port door, windows,
+#                                    Sentry, charging, horn, flash, HomeLink, wake)
+#   3. Battery, range & charging    (battery, range, charging details, charging
+#                                    history, home Wall Connector 30-day chart)
+#   4. Status & diagnostics         (doors/windows status, tires, data age, updates,
+#                                    Fleet API usage)
+# Tiles for entities that may not exist (commands off, no prep scripts) are hidden
+# with `visibility`. Buttons and scripts are hidden only when 'unavailable'.
 type: sections
 title: Vehicle
+max_columns: 3
 sections:
+  # 1. Temperature, climate & prep -------------------------------------------
   - type: grid
     cards:
+      - type: heading
+        heading: Temperature, climate & prep
+        icon: mdi:thermometer
+      - type: thermostat
+        entity: climate.example_car_climate
+        name: Cabin climate
+        features:
+          - type: climate-hvac-modes
+        visibility:
+          - condition: state
+            entity: climate.example_car_climate
+            state_not:
+              - unavailable
+              - unknown
       - type: tile
-        entity: sensor.example_car_battery_level
+        entity: sensor.example_car_inside_temperature
+        name: Inside
+        icon: mdi:home-thermometer
       - type: tile
-        entity: sensor.example_car_battery_range
+        entity: sensor.example_car_outside_temperature
+        name: Outside
+        icon: mdi:thermometer
       - type: tile
-        entity: sensor.example_car_charging
+        entity: switch.example_car_defrost
+        name: Max defrost
+        icon: mdi:car-defrost-front
+        tap_action:
+          action: toggle
+          confirmation:
+            text: Turn max defrost on or off?
+        visibility:
+          - condition: state
+            entity: switch.example_car_defrost
+            state_not:
+              - unavailable
+              - unknown
       - type: tile
-        entity: sensor.example_car_vehicle_state
+        entity: switch.example_car_steering_wheel_heater
+        name: Steering wheel heat
+        icon: mdi:steering
+        tap_action:
+          action: toggle
+          confirmation:
+            text: Turn the steering wheel heater on or off?
+        visibility:
+          - condition: state
+            entity: switch.example_car_steering_wheel_heater
+            state_not:
+              - unavailable
+              - unknown
       - type: tile
-        entity: sensor.example_car_data_age
+        entity: climate.example_car_cabin_overheat_protection
+        name: Cabin overheat protection
+        visibility:
+          - condition: state
+            entity: climate.example_car_cabin_overheat_protection
+            state_not:
+              - unavailable
+              - unknown
       - type: tile
-        entity: binary_sensor.example_car_charge_cable
+        entity: select.example_car_seat_heater_front_left
+        name: Front left seat
+        icon: mdi:car-seat-heater
+        visibility:
+          - condition: state
+            entity: select.example_car_seat_heater_front_left
+            state_not:
+              - unavailable
+              - unknown
+      - type: tile
+        entity: select.example_car_seat_heater_front_right
+        name: Front right seat
+        icon: mdi:car-seat-heater
+        visibility:
+          - condition: state
+            entity: select.example_car_seat_heater_front_right
+            state_not:
+              - unavailable
+              - unknown
+      - type: tile
+        entity: select.example_car_seat_heater_rear_left
+        name: Rear left seat
+        icon: mdi:car-seat-heater
+        visibility:
+          - condition: state
+            entity: select.example_car_seat_heater_rear_left
+            state_not:
+              - unavailable
+              - unknown
+      - type: tile
+        entity: select.example_car_seat_heater_rear_center
+        name: Rear middle seat
+        icon: mdi:car-seat-heater
+        visibility:
+          - condition: state
+            entity: select.example_car_seat_heater_rear_center
+            state_not:
+              - unavailable
+              - unknown
+      - type: tile
+        entity: select.example_car_seat_heater_rear_right
+        name: Rear right seat
+        icon: mdi:car-seat-heater
+        visibility:
+          - condition: state
+            entity: select.example_car_seat_heater_rear_right
+            state_not:
+              - unavailable
+              - unknown
+      # Optional prep scripts from assist-prep-scripts.yaml. Hidden when the
+      # scripts are not installed.
+      - type: tile
+        entity: script.vehicle_preheat
+        name: Preheat
+        icon: mdi:heat-wave
+        tap_action:
+          action: perform-action
+          perform_action: script.vehicle_preheat
+        visibility:
+          - condition: state
+            entity: script.vehicle_preheat
+            state_not: unavailable
+      - type: tile
+        entity: script.vehicle_max_defrost
+        name: Max defrost prep
+        icon: mdi:snowflake-melt
+        tap_action:
+          action: perform-action
+          perform_action: script.vehicle_max_defrost
+        visibility:
+          - condition: state
+            entity: script.vehicle_max_defrost
+            state_not: unavailable
+      - type: tile
+        entity: script.vehicle_cool_down
+        name: Cool down
+        icon: mdi:snowflake
+        tap_action:
+          action: perform-action
+          perform_action: script.vehicle_cool_down
+        visibility:
+          - condition: state
+            entity: script.vehicle_cool_down
+            state_not: unavailable
+
+  # 2. Daily controls ---------------------------------------------------------
   - type: grid
     cards:
-      - type: tile
-        entity: sensor.example_car_charge_energy_added
-      - type: tile
-        entity: sensor.example_car_charge_rate
-      - type: tile
-        entity: sensor.example_car_time_to_full_charge
-      - type: tile
-        entity: sensor.example_car_speed
-      - type: tile
-        entity: sensor.example_car_distance_to_arrival
-      - type: tile
-        entity: sensor.example_car_time_to_arrival
-      - type: tile
-        entity: binary_sensor.example_car_charge_port_door
-      - type: tile
-        entity: binary_sensor.example_car_dashcam
-      - type: tile
-        entity: binary_sensor.example_car_user_present
-      - type: tile
-        entity: update.example_car_update
-  - type: grid
-    cards:
+      - type: heading
+        heading: Daily controls
+        icon: mdi:gesture-tap-button
       - type: tile
         entity: lock.example_car_lock
+        name: Lock
+        icon: mdi:car-door-lock
         tap_action:
           action: toggle
           confirmation:
             text: Lock or unlock the car?
+        visibility:
+          - condition: state
+            entity: lock.example_car_lock
+            state_not:
+              - unavailable
+              - unknown
+      # Trunk and frunk covers (0.9.13). Tapping opens the cover controls.
+      # The rear trunk command is a toggle, so open and close do nothing when
+      # the trunk is already in that state.
       - type: tile
-        entity: button.example_car_wake
+        entity: cover.example_car_trunk
+        name: Trunk
+        icon: mdi:car-back
+        tap_action:
+          action: more-info
+        visibility:
+          - condition: state
+            entity: cover.example_car_trunk
+            state_not: unavailable
+      - type: tile
+        entity: cover.example_car_frunk
+        name: Frunk
+        icon: mdi:car
+        tap_action:
+          action: more-info
+        visibility:
+          - condition: state
+            entity: cover.example_car_frunk
+            state_not: unavailable
+      # Charge port door and windows covers (0.9.16). Open on the windows
+      # cover vents them; close closes all of them.
+      - type: tile
+        entity: cover.example_car_charge_port_door
+        name: Charge port door
+        icon: mdi:ev-plug-tesla
+        tap_action:
+          action: more-info
+        visibility:
+          - condition: state
+            entity: cover.example_car_charge_port_door
+            state_not: unavailable
+      - type: tile
+        entity: cover.example_car_windows
+        name: Windows
+        icon: mdi:car-door
+        tap_action:
+          action: more-info
+        visibility:
+          - condition: state
+            entity: cover.example_car_windows
+            state_not: unavailable
+      - type: tile
+        entity: switch.example_car_sentry_mode
+        name: Sentry mode
+        icon: mdi:cctv
+        tap_action:
+          action: toggle
+          confirmation:
+            text: Turn Sentry mode on or off?
+        visibility:
+          - condition: state
+            entity: switch.example_car_sentry_mode
+            state_not:
+              - unavailable
+              - unknown
+      - type: tile
+        entity: switch.example_car_charge
+        name: Charging
+        icon: mdi:ev-station
+        tap_action:
+          action: toggle
+          confirmation:
+            text: Start or stop charging the car?
+        visibility:
+          - condition: state
+            entity: switch.example_car_charge
+            state_not:
+              - unavailable
+              - unknown
+      - type: tile
+        entity: number.example_car_charge_limit
+        name: Charge limit
+        icon: mdi:battery-lock
+        visibility:
+          - condition: state
+            entity: number.example_car_charge_limit
+            state_not:
+              - unavailable
+              - unknown
+      - type: tile
+        entity: number.example_car_charge_current
+        name: Charge current
+        icon: mdi:current-ac
+        visibility:
+          - condition: state
+            entity: number.example_car_charge_current
+            state_not:
+              - unavailable
+              - unknown
+      - type: tile
+        entity: button.example_car_honk_horn
+        name: Honk horn
+        icon: mdi:bullhorn
         tap_action:
           action: perform-action
           perform_action: button.press
           target:
-            entity_id: button.example_car_wake
+            entity_id: button.example_car_honk_horn
           confirmation:
-            text: Wake the car? This is billed as a wake.
+            text: Honk the horn?
+        visibility:
+          - condition: state
+            entity: button.example_car_honk_horn
+            state_not: unavailable
+      - type: tile
+        entity: button.example_car_flash_lights
+        name: Flash lights
+        icon: mdi:car-light-high
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.example_car_flash_lights
+          confirmation:
+            text: Flash the lights?
+        visibility:
+          - condition: state
+            entity: button.example_car_flash_lights
+            state_not: unavailable
       - type: tile
         entity: button.example_car_homelink
+        name: HomeLink
+        icon: mdi:garage
         tap_action:
           action: perform-action
           perform_action: button.press
@@ -69,21 +323,59 @@ sections:
             entity_id: button.example_car_homelink
           confirmation:
             text: Open/close the garage door via the car?
-      # Trunk and frunk covers (0.9.13). The rear trunk command is a toggle, so
-      # open and close do nothing when the trunk is already in that state.
+        visibility:
+          - condition: state
+            entity: button.example_car_homelink
+            state_not: unavailable
       - type: tile
-        entity: cover.example_car_trunk
+        entity: button.example_car_wake
+        name: Wake
+        icon: mdi:alarm
         tap_action:
-          action: more-info
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.example_car_wake
+          confirmation:
+            text: Wake the car? This is billed as a wake.
+        visibility:
+          - condition: state
+            entity: button.example_car_wake
+            state_not: unavailable
+
+  # 3. Battery, range & charging ---------------------------------------------
+  - type: grid
+    cards:
+      - type: heading
+        heading: Battery, range & charging
+        icon: mdi:battery-high
       - type: tile
-        entity: cover.example_car_frunk
-        tap_action:
-          action: more-info
+        entity: sensor.example_car_battery_level
+      - type: tile
+        entity: sensor.example_car_battery_range
+      - type: tile
+        entity: sensor.example_car_charging
+      - type: tile
+        entity: sensor.example_car_charge_energy_added
+      - type: tile
+        entity: sensor.example_car_charge_rate
+      - type: tile
+        entity: sensor.example_car_time_to_full_charge
+      - type: tile
+        entity: sensor.example_car_charge_limit
+        name: Charge limit
+      - type: tile
+        entity: binary_sensor.example_car_charge_cable
+      - type: tile
+        entity: binary_sensor.example_car_charge_port_door
   # Charging history (0.9.4, option on by default): Tesla's own history of public
   # and Supercharger sessions. One bar per session in a Markdown card, plus tiles
   # for the newest session and for when the history was last read.
   - type: grid
     cards:
+      - type: heading
+        heading: Charging history
+        icon: mdi:chart-bar
       - type: markdown
         title: Recent charge sessions
         content: |-
@@ -131,10 +423,68 @@ sections:
           - condition: state
             entity: sensor.example_wall_connector_session_energy
             state_not: unavailable
+
+  # 4. Status & diagnostics ---------------------------------------------------
+  - type: grid
+    cards:
+      - type: heading
+        heading: Status & diagnostics
+        icon: mdi:information-outline
+      - type: tile
+        entity: sensor.example_car_vehicle_state
+      - type: tile
+        entity: sensor.example_car_data_age
+      - type: tile
+        entity: sensor.example_car_speed
+      - type: tile
+        entity: sensor.example_car_distance_to_arrival
+      - type: tile
+        entity: sensor.example_car_time_to_arrival
+      - type: tile
+        entity: binary_sensor.example_car_dashcam
+      - type: tile
+        entity: binary_sensor.example_car_user_present
+      - type: tile
+        entity: update.example_car_update
+      - type: tile
+        entity: binary_sensor.example_car_front_driver_door
+      - type: tile
+        entity: binary_sensor.example_car_front_passenger_door
+      - type: tile
+        entity: binary_sensor.example_car_rear_driver_door
+      - type: tile
+        entity: binary_sensor.example_car_rear_passenger_door
+      - type: tile
+        entity: binary_sensor.example_car_frunk
+      - type: tile
+        entity: binary_sensor.example_car_trunk
+      - type: tile
+        entity: binary_sensor.example_car_front_driver_window
+      - type: tile
+        entity: binary_sensor.example_car_front_passenger_window
+      - type: tile
+        entity: binary_sensor.example_car_rear_driver_window
+      - type: tile
+        entity: binary_sensor.example_car_rear_passenger_window
+      - type: tile
+        entity: binary_sensor.example_car_sentry_mode
+      - type: tile
+        entity: sensor.example_car_tire_pressure_front_left
+      - type: tile
+        entity: sensor.example_car_tire_pressure_front_right
+      - type: tile
+        entity: sensor.example_car_tire_pressure_rear_left
+      - type: tile
+        entity: sensor.example_car_tire_pressure_rear_right
+      - type: tile
+        entity: device_tracker.example_car_location
   # Other read-only sensors and binary sensors. Odometer, connectivity status,
   # service mode, cached-values flag and data as of.
   - type: grid
     cards:
+      - type: heading
+        heading: Diagnostics
+        icon: mdi:stethoscope
       - type: tile
         entity: sensor.example_car_odometer
       - type: tile
@@ -146,39 +496,6 @@ sections:
         entity: binary_sensor.example_car_showing_cached_values
       - type: tile
         entity: sensor.example_car_data_as_of
-  # 0.8.6 command entities (commands enabled). Seat and steering wheel heat only
-  # work with climate on; the integration refuses them while climate is off.
-  # Fart and keyless driving are not entities (not supported).
-  - type: grid
-    cards:
-      - type: tile
-        entity: number.example_car_charge_current
-      - type: tile
-        entity: number.example_car_charge_limit
-      - type: tile
-        entity: switch.example_car_defrost
-        tap_action:
-          action: toggle
-          confirmation:
-            text: Turn max defrost on or off?
-      - type: tile
-        entity: climate.example_car_cabin_overheat_protection
-      - type: tile
-        entity: switch.example_car_steering_wheel_heater
-        tap_action:
-          action: toggle
-          confirmation:
-            text: Turn the steering wheel heater on or off?
-      - type: tile
-        entity: select.example_car_seat_heater_front_left
-      - type: tile
-        entity: select.example_car_seat_heater_front_right
-      - type: tile
-        entity: select.example_car_seat_heater_rear_left
-      - type: tile
-        entity: select.example_car_seat_heater_rear_center
-      - type: tile
-        entity: select.example_car_seat_heater_rear_right
   # API usage report (local estimate; the Tesla developer portal billing page is
   # the source of truth). Replace "fleet_api_usage" if you gave the device an
   # area (HA then prefixes the area) or renamed it.

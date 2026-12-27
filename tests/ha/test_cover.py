@@ -86,14 +86,19 @@ async def test_invalid_proxy_creates_no_cover_entities(
 async def test_covers_created_with_core_keys_and_names(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, entity_registry: er.EntityRegistry
 ) -> None:
-    """Commands on: trunk and frunk covers use tesla_fleet's keys; setup sends nothing."""
+    """Commands on: the covers use tesla_fleet's keys; setup sends nothing."""
     await setup_on(hass, aioclient_mock)
     by_key = {
         e.unique_id.split("-", 1)[1]: e
         for e in entity_registry.entities.values()
         if e.domain == COVER_DOMAIN
     }
-    assert set(by_key) == {"vehicle_state_rt", "vehicle_state_ft"}
+    assert set(by_key) == {
+        "vehicle_state_rt",
+        "vehicle_state_ft",
+        "charge_state_charge_port_door_open",
+        "windows",
+    }
     assert by_key["vehicle_state_rt"].entity_id == TRUNK
     assert by_key["vehicle_state_ft"].entity_id == FRUNK
     for e in by_key.values():
