@@ -31,6 +31,10 @@ class VehicleFleetSwitchDescription(SwitchEntityDescription):
     off_value: Any = False
     # Comfort commands the car only applies with climate on (never auto-started).
     on_requires_climate: bool = False
+    # Commands the car answers by turning cabin climate on (max defrost). After
+    # an accepted "on", record climate on too, so a seat or steering wheel
+    # heater sent right after is not refused as "climate off".
+    on_turns_climate_on: bool = False
 
 
 DESCRIPTIONS: tuple[VehicleFleetSwitchDescription, ...] = (
@@ -60,6 +64,7 @@ DESCRIPTIONS: tuple[VehicleFleetSwitchDescription, ...] = (
         is_on=lambda v: v == 2,
         on_value=2,
         off_value=0,
+        on_turns_climate_on=True,
     ),
     # On/off only (plugin set_steering_wheel_heater). Core tesla_fleet uses a
     # heat-level select instead, but the stock tesla-http-proxy has no handler
@@ -109,6 +114,9 @@ class VehicleFleetSwitch(VehicleFleetCommandEntity, SwitchEntity):
             self._require_climate_on()
         await self.send(*self.entity_description.on_command)
         self.coordinator.set_value(self.key, self.entity_description.on_value)
+        if self.entity_description.on_turns_climate_on:
+            # Only after the car accepted it; a refused command raises above.
+            self.coordinator.set_value("climate_state_is_climate_on", True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off (user action only)."""
