@@ -1,4 +1,4 @@
-# Home Assistant integration: `vehicle_fleet` (0.9.17)
+# Home Assistant integration: `vehicle_fleet` (0.9.18)
 
 A Home Assistant custom integration in `custom_components/vehicle_fleet/`. Display name: **Vehicle Fleet**. Works with Tesla vehicles through the official Fleet API, using your own developer application. It is a separate Python package and shares no runtime code with the Node MCP server in `mcp/vehicle-fleet/`; the two share only the version number.
 
@@ -54,6 +54,7 @@ Each poll, per energy site (same interval; never touches a vehicle):
 
 - Interval: **15 minutes** by default, **5 minutes** minimum, set in the integration options (Tesla limits energy-site data to one call per site per 5 minutes).
 - A `429` keeps the last values and waits for the `Retry-After` time (at least 1 minute).
+- Since 0.9.18, while the car is `online` and cabin climate is on (`climate_state.is_climate_on`), it is polled every **2 minutes** instead, so the cabin temperature stays current (for example for a prep "ready" notification). If the configured interval is shorter than 2 minutes, it stays as configured. When climate turns off, or the car goes asleep or offline, the configured interval applies again. Turning on `climate.<car>_climate` or max defrost (`switch.<car>_defrost`) moves the next poll to about 2 minutes later, even if the pending poll was up to a full interval away. A sleeping car is never woken.
 
 ### Cost estimate (estimate, not a fact)
 

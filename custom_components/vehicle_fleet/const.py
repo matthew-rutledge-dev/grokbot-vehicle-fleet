@@ -62,6 +62,12 @@ DEFAULT_SCAN_INTERVAL_MIN: Final = 15
 MIN_SCAN_INTERVAL_MIN: Final = 5
 MAX_SCAN_INTERVAL_MIN: Final = 1440
 
+# While cabin climate (preconditioning) is on and the car is online, poll this
+# often so the cabin temperature stays current, for example for a "ready"
+# notice. Never longer than the configured interval, and never used while the
+# car is asleep or offline.
+CLIMATE_ACTIVE_INTERVAL: Final = timedelta(minutes=2)
+
 HTTP_TIMEOUT: Final = timedelta(seconds=30)
 
 # vehicle_data_cached (Tesla's last-known copy; never wakes the car). One billed

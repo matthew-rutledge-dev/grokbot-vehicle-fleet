@@ -1,5 +1,5 @@
 /** Plugin / server version. Bump with the manifests. */
-export const VERSION = "0.9.17";
+export const VERSION = "0.9.18";
 
 /** Single MCP server name. */
 export const SERVER_NAME = "vehicle-fleet";

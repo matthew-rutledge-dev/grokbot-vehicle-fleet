@@ -36,6 +36,7 @@ from .api import (
 )
 from .const import (
     CACHED_MIN_GAP,
+    CLIMATE_ACTIVE_INTERVAL,
     DOMAIN,
     ENDPOINTS,
     LOCATION_ENDPOINT,
@@ -60,6 +61,8 @@ KEY_CACHED_FETCHED = "cached_fetched_at"
 SOURCE_LIVE = "live"
 SOURCE_CACHE = "tesla_cache"
 SOURCE_STORED = "stored"
+
+KEY_CLIMATE_ON = "climate_state_is_climate_on"
 
 # The only blocks vehicle_data_cached is documented to hold. Anything else
 # (drive_state, location, media) is never taken from a cached answer.
@@ -111,6 +114,10 @@ class VehicleFleetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._cached_unsupported = False
         self.cached_data_calls = 0
         self.base_interval = interval
+        # Set when this integration turned climate on (climate or max defrost)
+        # while the last poll still showed the car away. The command's own
+        # online check saw the car online, so poll soon. Cleared by the next poll.
+        self._climate_started = False
         self.endpoints = [*ENDPOINTS, *([LOCATION_ENDPOINT] if location else [])]
         self.vehicle_data_calls = 0
         self._store: Store[dict[str, Any]] = Store(
@@ -129,6 +136,7 @@ class VehicleFleetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_update_data(self) -> dict[str, Any]:
         self.update_interval = self.base_interval
+        self._climate_started = False
         data = dict(self.data or {})
         try:
             summary = await self.client.vehicle(self.vin)
@@ -136,13 +144,13 @@ class VehicleFleetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             data[KEY_STATE] = state
             if state != STATE_ONLINE:
                 await self._async_cached(data)
-                return _derive(data)
+                return self._with_interval(_derive(data))
             fresh = await self.client.vehicle_data(self.vin, self.endpoints)
             self.vehicle_data_calls += 1
         except FleetVehicleOffline:
             data[KEY_STATE] = STATE_ASLEEP
             await self._async_cached(data)
-            return _derive(data)
+            return self._with_interval(_derive(data))
         except FleetRateLimited as err:
             if err.retry_after:
                 self.update_interval = timedelta(seconds=max(err.retry_after, 60))
@@ -164,7 +172,7 @@ class VehicleFleetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if data.get(KEY_CACHED_FETCHED):
             values[KEY_CACHED_FETCHED] = data[KEY_CACHED_FETCHED]
         await self._store.async_save(values)
-        return _derive(values)
+        return self._with_interval(_derive(values))
 
     def _cached_due(self, data: dict[str, Any]) -> bool:
         """True when the one vehicle_data_cached read of this sleep is due.
@@ -245,9 +253,38 @@ class VehicleFleetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         raw = (self.data or {}).get(KEY_DATA_AS_OF)
         return dt_util.parse_datetime(raw) if isinstance(raw, str) else None
 
+    def _climate_interval(self, data: dict[str, Any]) -> timedelta:
+        """Poll interval for these values: 2 minutes while climate is on.
+
+        Only while the car is online, or climate was just started here (the
+        command's own online check saw it online, even if the last poll still
+        showed it away). Never longer than the configured interval. A sleeping
+        or offline car keeps the normal interval; polling never wakes it.
+        """
+        if data.get(KEY_CLIMATE_ON) is not True:
+            return self.base_interval
+        if data.get(KEY_STATE) != STATE_ONLINE and not self._climate_started:
+            return self.base_interval
+        return min(self.base_interval, CLIMATE_ACTIVE_INTERVAL)
+
+    def _with_interval(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Pick the interval for the next scheduled poll from fresh values."""
+        self.update_interval = self._climate_interval(data)
+        return data
+
     def set_value(self, key: str, value: Any) -> None:
-        """Optimistic update after an accepted command (no extra billed read)."""
-        self.async_set_updated_data({**(self.data or {}), key: value})
+        """Optimistic update after an accepted command (no extra billed read).
+
+        Home Assistant's async_set_updated_data cancels the pending poll and
+        schedules the next one a full update_interval from now. So when climate
+        turns on, the interval is shortened first and the next poll comes about
+        2 minutes later, not at the end of the parked interval.
+        """
+        data = {**(self.data or {}), key: value}
+        if key == KEY_CLIMATE_ON:
+            self._climate_started = value is True
+        self.update_interval = self._climate_interval(data)
+        self.async_set_updated_data(data)
 
 
 # Arrival distance/time are useful without exposing coordinates, and they come
