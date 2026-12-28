@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.18
+
+Home Assistant: while cabin climate is on and the car is online, the car is polled every 2 minutes instead of on the configured interval, so the cabin temperature stays current (for example for a prep "ready" notification). No MCP tool changes, no wakes.
+
+Home Assistant:
+- **Climate-active polling.** After a poll that finds the car `online` with `climate_state.is_climate_on` true, the next poll is scheduled 2 minutes later (or at the configured interval, if that is shorter). When the car reports climate off, or is asleep or offline, the configured interval applies again. A sleeping car is never woken and gets no `vehicle_data` read.
+- **Right after climate is turned on here.** Turning on `climate.<car>_climate` or max defrost (`switch.<car>_defrost`) used to leave the pending poll where it was, up to a full parked interval (for example 30 minutes) away, which is longer than a prep script waits. The next poll is now moved to about 2 minutes after the car accepts the command. This also works when the last poll still showed the car asleep but it has woken since: the command's own online check saw it online. Turning climate off here goes back to the configured interval. A `429` still waits for `Retry-After`.
+
 ## 0.9.17
 
 Home Assistant fix: turning max defrost on now records climate as on. No MCP tool changes, no wakes.

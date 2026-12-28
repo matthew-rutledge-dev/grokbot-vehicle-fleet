@@ -308,7 +308,7 @@ When an alert needs an action, the agent comes back through this plugin's confir
 
 `custom_components/vehicle_fleet/` is a Home Assistant custom integration ("Vehicle Fleet", domain `vehicle_fleet`), installed through HACS as a custom repository (it is not in the default HACS store; see [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md#install)). It signs in with your own Fleet API application through Home Assistant's Application credentials, and is **read-only by default**:
 
-- Each poll reads the vehicle summary first (never wakes the car) and makes the billed `vehicle_data` read only when the car is already online. Asleep or offline: no data read; sensors keep their last values and a data-age sensor shows when they were read. Default interval 15 minutes, minimum 5.
+- Each poll reads the vehicle summary first (never wakes the car) and makes the billed `vehicle_data` read only when the car is already online. Asleep or offline: no data read; sensors keep their last values and a data-age sensor shows when they were read. Default interval 15 minutes, minimum 5. Since 0.9.18, while the car is online and cabin climate is on, it is polled every 2 minutes (never slower than the configured interval), and turning climate or max defrost on here moves the next poll to about 2 minutes later.
 - It never wakes the car on its own; the only wake is a Wake button you press.
 - Location is on by default, with an opt-out in the options.
 - Commands (lock, climate, trunk and frunk, charge port door, windows, Sentry, charging, flash, honk, HomeLink, Wake) exist only after you enable them in the options and set your `tesla-http-proxy` URL. No automations, blueprints or geofence actions are shipped; don't wire the command entities into automations.
