@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.17
+
+Home Assistant fix: turning max defrost on now records climate as on. No MCP tool changes, no wakes.
+
+Home Assistant:
+- **Defrost and climate state.** After the car accepts turning `switch.<car>_defrost` on (`set_preconditioning_max` with `on: true`), the integration also records `climate_state.is_climate_on` as true, the same way `climate.<car>_climate` does after `auto_conditioning_start`. Before, climate still read as off until the next poll, so a seat heater or the steering wheel heater sent right after max defrost was refused with "Climate is off. Turn climate on first; nothing was sent." Turning defrost off does not change the climate state. A refused or failed defrost command changes nothing.
+- **Prep scripts.** In `docs/examples/assist-prep-scripts.yaml`, `vehicle_max_defrost` now calls `climate.turn_on` before turning on `switch.example_car_defrost`, so the seat and steering wheel heaters are not refused. All three user-facing scripts already pass the helper's inputs under `data: variables:` when they start `script.vehicle_prep_notify_when_ready` with `script.turn_on`; a test now also checks that `vehicle_max_defrost` turns climate on before defrost.
+
 ## 0.9.16
 
 Charge port door and window covers for Home Assistant, and example dashboards reorganized with temperature and daily controls at the top. No MCP tool changes, no wakes.

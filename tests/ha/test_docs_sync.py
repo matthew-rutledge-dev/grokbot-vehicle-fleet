@@ -241,6 +241,18 @@ async def test_assist_prep_scripts_parse_and_only_use_entities_the_integration_c
         assert passed["mode"] in {"preheat", "max_defrost", "cool_down"}, name
         assert "start_temp" in passed, name
 
+    # Max defrost turns climate on before defrost, so the seat and steering
+    # wheel heaters that follow are not refused as "climate off".
+    actions = [
+        (step.get("action"), (step.get("target") or {}).get("entity_id"))
+        for step in scripts["vehicle_max_defrost"]["sequence"]
+        if "action" in step
+    ]
+    assert ("climate.turn_on", "climate.example_car_climate") in actions
+    assert actions.index(("climate.turn_on", "climate.example_car_climate")) < actions.index(
+        ("switch.turn_on", "switch.example_car_defrost")
+    )
+
     helper = scripts[ASSIST_HELPER_SCRIPT]["sequence"]
     assert any(step.get("delay") == "00:00:25" for step in helper), "helper has no settle delay"
     waits = [step for step in _steps(helper) if "wait_template" in step]
@@ -293,6 +305,7 @@ OTHER_PLACEHOLDER_IDS = {
 }
 SERVICE_LIKE = {
     "climate.set_temperature",
+    "climate.turn_on",
     "select.select_option",
     "switch.turn_on",
     "tts.speak",
