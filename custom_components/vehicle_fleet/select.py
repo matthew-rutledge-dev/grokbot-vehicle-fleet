@@ -1,4 +1,4 @@
-"""Seat heaters (command entities; only when commands are enabled).
+"""Seat heaters and climate keeper (command entities; only when commands are enabled).
 
 Keys, options and seat positions match Home Assistant core ``tesla_fleet``.
 The request body is exactly what the plugin's set_seat_heater tool sends
@@ -18,14 +18,21 @@ from typing import Any
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import VehicleFleetConfigEntry
+from .const import DOMAIN
 from .entity import VehicleFleetCommandEntity
 
 PARALLEL_UPDATES = 1
 
 OPTIONS = ["off", "low", "medium", "high"]
+
+# Same values as the plugin's set_climate_keeper_mode (its "on" is Keep mode).
+KEEPER_COMMANDS = {"off": 0, "keep": 1, "dog": 2, "camp": 3}
+# Fleet API climate_state.climate_keeper_mode -> option.
+KEEPER_STATES = {"off": "off", "on": "keep", "dog": "dog", "camp": "camp"}
 
 # Seat positions (Fleet API remote_seat_heater_request); same numbers as the
 # plugin's SEATS map: driver/front_left 0, passenger/front_right 1, rear_left 2,
@@ -107,9 +114,11 @@ async def async_setup_entry(
     """Fail closed: no entity unless commands are enabled."""
     if not entry.runtime_data.commands_enabled:
         return
-    async_add_entities(
-        VehicleFleetSeatHeater(v, d) for v in entry.runtime_data.vehicles for d in DESCRIPTIONS
-    )
+    entities: list[SelectEntity] = []
+    for v in entry.runtime_data.vehicles:
+        entities.extend(VehicleFleetSeatHeater(v, d) for d in DESCRIPTIONS)
+        entities.append(VehicleFleetClimateKeeper(v))
+    async_add_entities(entities)
 
 
 class VehicleFleetSeatHeater(VehicleFleetCommandEntity, SelectEntity):
@@ -146,3 +155,32 @@ class VehicleFleetSeatHeater(VehicleFleetCommandEntity, SelectEntity):
             seat_heater_body(self.entity_description.position, level),
         )
         self.coordinator.set_value(self.key, level)
+
+
+class VehicleFleetClimateKeeper(VehicleFleetCommandEntity, SelectEntity):
+    """Climate keeper: off, keep, dog (pet) or camp."""
+
+    _attr_icon = "mdi:dog"
+
+    def __init__(self, vehicle) -> None:
+        """Initialize."""
+        super().__init__(vehicle, "climate_state_climate_keeper_mode")
+        self._attr_options = list(KEEPER_COMMANDS)
+
+    @property
+    def current_option(self) -> str | None:
+        """Last known keeper mode."""
+        value = self._value
+        return KEEPER_STATES.get(value) if isinstance(value, str) else None
+
+    async def async_select_option(self, option: str) -> None:
+        """Send set_climate_keeper_mode (user action only)."""
+        if option not in KEEPER_COMMANDS:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="invalid_climate_keeper_mode"
+            )
+        await self.send("set_climate_keeper_mode", {"climate_keeper_mode": KEEPER_COMMANDS[option]})
+        # Only after the car accepted it; a refused command raises above.
+        self.coordinator.set_value(self.key, "on" if option == "keep" else option)
+        if option != "off":
+            self.coordinator.set_value("climate_state_is_climate_on", True)

@@ -35,6 +35,8 @@ class VehicleFleetSwitchDescription(SwitchEntityDescription):
     # an accepted "on", record climate on too, so a seat or steering wheel
     # heater sent right after is not refused as "climate off".
     on_turns_climate_on: bool = False
+    # Optional hardware feature: available only while the car reports the field.
+    unavailable_if_none: bool = False
 
 
 DESCRIPTIONS: tuple[VehicleFleetSwitchDescription, ...] = (
@@ -76,6 +78,18 @@ DESCRIPTIONS: tuple[VehicleFleetSwitchDescription, ...] = (
         off_command=("remote_steering_wheel_heater_request", {"on": False}),
         on_requires_climate=True,
     ),
+    # Bioweapon Defense Mode needs HEPA filtration; other cars omit this field.
+    # Both directions are explicit user actions, so both set manual_override
+    # (as Home Assistant core's teslemetry integration does).
+    VehicleFleetSwitchDescription(
+        key="climate_state_bioweapon_mode",
+        device_class=SwitchDeviceClass.SWITCH,
+        icon="mdi:biohazard",
+        on_command=("set_bioweapon_mode", {"on": True, "manual_override": True}),
+        off_command=("set_bioweapon_mode", {"on": False, "manual_override": True}),
+        on_turns_climate_on=True,
+        unavailable_if_none=True,
+    ),
 )
 
 
@@ -101,6 +115,15 @@ class VehicleFleetSwitch(VehicleFleetCommandEntity, SwitchEntity):
         """Initialize."""
         super().__init__(vehicle, description.key)
         self.entity_description = description
+
+    @property
+    def available(self) -> bool:
+        """Unavailable when the car does not report this optional feature."""
+        if not super().available:
+            return False
+        if self.entity_description.unavailable_if_none:
+            return self._value is not None
+        return True
 
     @property
     def is_on(self) -> bool | None:
