@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.19
+
+Home Assistant: new entities for climate keeper (including Dog mode) and Bioweapon Defense Mode, created only when commands are enabled. No MCP tool changes, no wakes.
+
+Home Assistant:
+- **Climate keeper.** `select.<car>_climate_keeper_mode` offers off, keep, dog and camp (`set_climate_keeper_mode`, `climate_keeper_mode` 0-3). It shows `climate_state.climate_keeper_mode`, with the reported `on` as `keep`.
+- **Bioweapon Defense Mode.** `switch.<car>_bioweapon_mode` sends `set_bioweapon_mode` with `on` and `manual_override: true`, and shows `climate_state.bioweapon_mode`. Unavailable when the car does not report that field.
+- **Climate-active polling.** After the car accepts keep, dog or camp, or turning Bioweapon Defense Mode on, climate is recorded as on and the next poll is about 2 minutes later. Turning either mode off leaves the recorded climate state unchanged. Both check that the car is already online and go through the configured signed-command proxy.
+- **Examples.** Both example dashboards show the new controls in the climate section.
+
 ## 0.9.18
 
 Home Assistant: while cabin climate is on and the car is online, the car is polled every 2 minutes instead of on the configured interval, so the cabin temperature stays current (for example for a prep "ready" notification). No MCP tool changes, no wakes.
